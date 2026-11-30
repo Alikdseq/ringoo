@@ -7,6 +7,7 @@ import { Search, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { getProductAutocomplete } from '@/lib/api/services/products.service';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
+import { calcCashPrice, calcNonCashPrice, formatMoneyRu } from '@/lib/product-pricing';
 import { getMediaUrl } from '@/lib/image-url';
 import { HEADER_ICON_BUTTON_CLASS } from '@/lib/theme/spacing';
 import { cn } from '@/lib/theme/utils';
@@ -137,10 +138,24 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                         <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                           {item.title}
                         </span>
-                        <span className="shrink-0 text-foreground-muted">
-                          {item.price
-                            ? `${Math.round(Number(item.price))} ${CURRENCY_SYMBOL}`
-                            : '—'}
+                        <span className="shrink-0 text-right text-xs text-foreground-muted">
+                          {item.price ? (
+                            <>
+                              <span className="block font-medium text-foreground">
+                                {formatMoneyRu(item.cash_price ?? calcCashPrice(item.price))}{' '}
+                                {CURRENCY_SYMBOL}
+                              </span>
+                              <span className="block text-[10px]">Цена со скидкой</span>
+                              <span className="block">
+                                {formatMoneyRu(
+                                  item.non_cash_price ?? calcNonCashPrice(item.price)
+                                )}{' '}
+                                {CURRENCY_SYMBOL}
+                              </span>
+                            </>
+                          ) : (
+                            '—'
+                          )}
                         </span>
                       </button>
                     </li>
@@ -226,9 +241,23 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                               <div className="min-w-0 flex-1">
                                 <p className="truncate font-medium text-foreground">{item.title}</p>
                                 <p className="text-sm text-foreground-muted">
-                                  {item.price
-                                    ? `${Math.round(Number(item.price))} ${CURRENCY_SYMBOL}`
-                                    : '—'}
+                                  {item.price ? (
+                                    <>
+                                      <span className="block font-medium text-foreground">
+                                        {formatMoneyRu(item.cash_price ?? calcCashPrice(item.price))}{' '}
+                                        {CURRENCY_SYMBOL}
+                                      </span>
+                                      <span className="block text-[10px]">Цена со скидкой</span>
+                                      <span className="block">
+                                        {formatMoneyRu(
+                                          item.non_cash_price ?? calcNonCashPrice(item.price)
+                                        )}{' '}
+                                        {CURRENCY_SYMBOL}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    '—'
+                                  )}
                                 </p>
                               </div>
                             </button>

@@ -100,7 +100,7 @@ export function MissingProductForm() {
   };
 
   return (
-    <div className="rounded-2xl border border-border bg-card p-5">
+    <div id="missing-product-request" className="scroll-mt-24 rounded-2xl border border-border bg-card p-5">
       <h2 className="mb-4 text-lg font-semibold text-foreground">Не нашли нужный товар?</h2>
       <p className="mb-4 text-sm text-foreground-muted">
         Оставьте заявку — мы подберём товар или сообщим о поступлении.

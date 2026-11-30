@@ -25,6 +25,8 @@ import { InstallmentZeroSection } from '@/components/home/InstallmentZeroSection
 import { getProductDetail, getProducts } from '@/lib/api/services/products.service';
 import type { Product } from '@/types';
 import { ProductCard } from '@/components/features/products/ProductCard';
+import { DualPrice } from '@/components/features/products/DualPrice';
+import { resolveProductDisplayPrice } from '@/lib/product-pricing';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Navigation } from 'swiper/modules';
 import 'swiper/css';
@@ -439,14 +441,7 @@ function ProductOfDayImageGallery({
 function ProductOfDayProductBlock({ product }: { product: Product }) {
   const timeLeft = usePromotionCountdown(endOfTodayISO());
   const hasImages = (product.images ?? []).some(img => img.image);
-  const old = product.old_price ? Number(product.old_price) : null;
-  const cur = product.price ? Number(product.price) : null;
-  const discount =
-    product.discount_percent != null
-      ? Math.round(Number(product.discount_percent))
-      : old && cur && old > cur
-        ? Math.round(((old - cur) / old) * 100)
-        : null;
+  const displayPrice = resolveProductDisplayPrice(product);
 
   return (
     <section className={HOME_SECTION_CLASS}>
@@ -476,23 +471,13 @@ function ProductOfDayProductBlock({ product }: { product: Product }) {
                 {product.title}
               </h3>
 
-              <div className="mt-3 flex w-full flex-wrap items-center justify-center gap-3">
-                <div className="text-3xl font-semibold leading-none text-foreground">
-                  {cur != null && Number.isFinite(cur)
-                    ? Math.round(cur).toLocaleString('ru-RU')
-                    : '—'}{' '}
-                  {CURRENCY_SYMBOL}
-                </div>
-                {old != null && cur != null && old > cur && (
-                  <div className="text-base font-medium text-foreground-muted line-through">
-                    {Math.round(old).toLocaleString('ru-RU')} {CURRENCY_SYMBOL}
-                  </div>
-                )}
-                {discount != null && discount > 0 && (
-                  <span className="rounded-full bg-zinc-900 px-3 py-1 text-xs font-semibold text-white">
-                    −{discount}%
-                  </span>
-                )}
+              <div className="mt-3 flex w-full justify-center">
+                <DualPrice
+                  cashPrice={displayPrice.cash_price}
+                  nonCashPrice={displayPrice.non_cash_price}
+                  size="card"
+                  className="items-center text-center"
+                />
               </div>
 
               <div className="mt-4 w-full max-w-sm rounded-2xl border border-border bg-white px-4 py-3">

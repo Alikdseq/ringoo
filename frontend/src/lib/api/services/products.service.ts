@@ -187,6 +187,8 @@ export interface ProductAutocompleteItem {
   slug: string;
   sku: string | null;
   price: string;
+  cash_price?: string;
+  non_cash_price?: string;
   image: string | null;
 }
 
