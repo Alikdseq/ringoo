@@ -1,12 +1,33 @@
 import type { Product, ProductColor, ProductListColor } from '@/types';
 
-type ColorLike = Pick<ProductColor, 'id' | 'price' | 'old_price'> | ProductListColor;
+type ColorLike =
+  | (Pick<ProductColor, 'id' | 'price' | 'old_price'> & {
+      cash_price?: string | null;
+      non_cash_price?: string | null;
+    })
+  | (ProductListColor & {
+      cash_price?: string | null;
+      non_cash_price?: string | null;
+    });
 
 export type ProductDisplayPrice = {
+  /** Базовая цена каталога / 1С (для совместимости = cash_price). */
   price: string;
+  /** Маркетинговая «было» (старое поле; в UI двух цен не зачёркиваем). */
   old_price: string | null;
   discount_percent: number;
+  /** Цена при оплате наличными = base. */
+  cash_price: string;
+  /** Цена при безналичной оплате = base × 1.20. */
+  non_cash_price: string;
 };
+
+/** Безналичные способы оплаты Order.payment_type. */
+export const NON_CASH_PAYMENT_TYPES = new Set([
+  'card_on_delivery',
+  'bank_transfer',
+  'online',
+]);
 
 function parseAmount(value: string | null | undefined): number | null {
   if (value == null || value === '') return null;
@@ -27,9 +48,64 @@ function findColor(
   return colors.find(c => c.id === colorId);
 }
 
-/** Цена для отображения с учётом выбранного цвета (если у цвета своя цена). */
+/** Целые копейки → строка «R.KK» без float-ошибок для ×1.20. */
+function kopecksToMoney(kopecks: bigint): string {
+  const neg = kopecks < 0n;
+  const abs = neg ? -kopecks : kopecks;
+  const rub = abs / 100n;
+  const kop = abs % 100n;
+  const body = `${rub.toString()}.${kop.toString().padStart(2, '0')}`;
+  return neg ? `-${body}` : body;
+}
+
+function moneyToKopecks(value: string | number): bigint {
+  const raw = String(value).trim().replace(',', '.');
+  const m = raw.match(/^(-?)(\d+)(?:\.(\d{0,2})\d*)?$/);
+  if (!m) {
+    const n = Math.round(Number(raw) * 100);
+    return BigInt(Number.isFinite(n) ? n : 0);
+  }
+  const sign = m[1] === '-' ? -1n : 1n;
+  const whole = BigInt(m[2] || '0');
+  const frac = BigInt((m[3] || '0').padEnd(2, '0').slice(0, 2));
+  return sign * (whole * 100n + frac);
+}
+
+/** cash_price = base (квантование до копеек). */
+export function calcCashPrice(base: string | number): string {
+  return kopecksToMoney(moneyToKopecks(base));
+}
+
+/** non_cash_price = base × 1.20 (целочисленно по копейкам). */
+export function calcNonCashPrice(base: string | number): string {
+  const marked = (moneyToKopecks(base) * 120n) / 100n;
+  return kopecksToMoney(marked);
+}
+
+export function unitPriceForPayment(
+  base: string | number,
+  paymentType: string | null | undefined
+): string {
+  if (paymentType === 'cash') return calcCashPrice(base);
+  return calcNonCashPrice(base);
+}
+
+export function formatMoneyRu(value: string | number): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  return Math.round(n).toLocaleString('ru-RU');
+}
+
+/**
+ * Цена для отображения с учётом выбранного цвета.
+ * cash/non_cash: предпочитаем значения API (уже посчитаны на сервере),
+ * иначе считаем локально от base без повторной наценки на non_cash.
+ */
 export function resolveProductDisplayPrice(
-  product: Pick<Product, 'price' | 'old_price' | 'discount_percent' | 'colors'>,
+  product: Pick<
+    Product,
+    'price' | 'old_price' | 'discount_percent' | 'colors' | 'cash_price' | 'non_cash_price'
+  >,
   colorId?: string | null
 ): ProductDisplayPrice {
   const color = findColor(product.colors, colorId);
@@ -47,9 +123,19 @@ export function resolveProductDisplayPrice(
       ? Math.round(Number(product.discount_percent))
       : calcDiscountPercent(priceNum, oldNum);
 
+  const apiCash = color?.cash_price || (colorPrice == null ? product.cash_price : null);
+  const apiNonCash =
+    color?.non_cash_price || (colorPrice == null ? product.non_cash_price : null);
+
+  const cashFinal = apiCash ? calcCashPrice(apiCash) : calcCashPrice(priceNum);
+  // apiNonCash уже содержит ×1.20 — только квантуем; иначе считаем от base.
+  const nonCashFinal = apiNonCash ? calcCashPrice(apiNonCash) : calcNonCashPrice(priceNum);
+
   return {
     price: String(priceNum),
     old_price: oldNum != null && oldNum > priceNum ? String(oldNum) : null,
     discount_percent: discount > 0 ? discount : 0,
+    cash_price: cashFinal,
+    non_cash_price: nonCashFinal,
   };
 }

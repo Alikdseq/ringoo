@@ -7,6 +7,7 @@ import { Search, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { getProductAutocomplete } from '@/lib/api/services/products.service';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
+import { calcNonCashPrice } from '@/lib/product-pricing';
 import { getMediaUrl } from '@/lib/image-url';
 import { HEADER_ICON_BUTTON_CLASS } from '@/lib/theme/spacing';
 import { cn } from '@/lib/theme/utils';
@@ -137,9 +138,9 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                         <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                           {item.title}
                         </span>
-                        <span className="shrink-0 text-foreground-muted">
+                        <span className="shrink-0 whitespace-nowrap text-foreground-muted">
                           {item.price
-                            ? `${Math.round(Number(item.price))} ${CURRENCY_SYMBOL}`
+                            ? `${Math.round(Number(item.non_cash_price ?? calcNonCashPrice(item.price)))}\u00a0${CURRENCY_SYMBOL}`
                             : '—'}
                         </span>
                       </button>
@@ -225,9 +226,9 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                               )}
                               <div className="min-w-0 flex-1">
                                 <p className="truncate font-medium text-foreground">{item.title}</p>
-                                <p className="text-sm text-foreground-muted">
+                                <p className="whitespace-nowrap text-sm text-foreground-muted">
                                   {item.price
-                                    ? `${Math.round(Number(item.price))} ${CURRENCY_SYMBOL}`
+                                    ? `${Math.round(Number(item.non_cash_price ?? calcNonCashPrice(item.price)))}\u00a0${CURRENCY_SYMBOL}`
                                     : '—'}
                                 </p>
                               </div>

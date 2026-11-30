@@ -12,6 +12,11 @@ import { PlaceholderBlock } from '@/components/ui/PlaceholderBlock';
 import { FreeDeliveryHighlight } from '@/components/ui/FreeDeliveryBadge';
 import { CartItem } from '@/components/features/cart/CartItem';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
+import {
+  calcCashPrice,
+  calcNonCashPrice,
+  formatMoneyRu,
+} from '@/lib/product-pricing';
 import { getFriendlyErrorMessage } from '@/lib/errors';
 import { Ringik } from '@/components/ringik/Ringik';
 import { PageContainer } from '@/components/layout/PageContainer';
@@ -21,11 +26,25 @@ export default function CartPage() {
   const updateMutation = useUpdateCartItem();
   const removeMutation = useRemoveCartItem();
 
-  const totalAmount = cart?.total_amount ?? '0.00';
-
   const isEmpty = !cart || cart.items.length === 0;
 
   const items = useMemo(() => cart?.items ?? [], [cart]);
+
+  // Корзина без выбранного способа оплаты: показываем обе суммы, не одну «как будто выбрано».
+  const dualTotals = useMemo(() => {
+    let cash = 0;
+    let nonCash = 0;
+    for (const item of items) {
+      const base = Number(item.price_at_add || item.product.price || 0);
+      const qty = item.quantity;
+      cash += Number(calcCashPrice((base * qty).toFixed(2)));
+      nonCash += Number(calcNonCashPrice(base)) * qty;
+    }
+    return {
+      cash: calcCashPrice(cash.toFixed(2)),
+      nonCash: calcCashPrice(nonCash.toFixed(2)),
+    };
+  }, [items]);
 
   if (isLoading) {
     return (
@@ -130,12 +149,21 @@ export default function CartPage() {
           <Card className="space-y-4">
             <h2 className="text-lg font-semibold text-foreground">Итоги</h2>
             <div className="space-y-3 text-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-foreground-muted">Сумма товаров</span>
-                <span className="font-medium text-foreground">
-                  {totalAmount} {CURRENCY_SYMBOL}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-foreground-muted">Сумма (безнал)</span>
+                <span className="whitespace-nowrap font-medium text-foreground">
+                  {formatMoneyRu(dualTotals.nonCash)}&nbsp;{CURRENCY_SYMBOL}
                 </span>
               </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-foreground-muted">Цена со скидкой (наличные)</span>
+                <span className="whitespace-nowrap font-medium text-foreground">
+                  {formatMoneyRu(dualTotals.cash)}&nbsp;{CURRENCY_SYMBOL}
+                </span>
+              </div>
+              <p className="text-xs text-foreground-muted">
+                Итог к оплате будет пересчитан при выборе способа оплаты на оформлении заказа.
+              </p>
               {/* B8-011: UI промокода скрыт — validate API есть, но apply к cart/order не подключён
                   и PROMOCODES_ENABLED по умолчанию выкл. Не имитируем скидку на клиенте. */}
             </div>

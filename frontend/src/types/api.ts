@@ -44,6 +44,8 @@ export interface ProductColor {
   /** Своя цена варианта; null — цена товара */
   price?: string | null;
   old_price?: string | null;
+  cash_price?: string | null;
+  non_cash_price?: string | null;
 }
 
 export interface ProductImage {
@@ -68,6 +70,10 @@ export interface Product {
   slug: string;
   price: string;
   old_price: string | null;
+  /** Цена при оплате наличными = price (1С). */
+  cash_price?: string;
+  /** Цена при безналичной оплате = price × 1.20. */
+  non_cash_price?: string;
   rating: number;
   reviews_count: number;
   category: Category;
