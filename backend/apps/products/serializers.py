@@ -7,7 +7,6 @@ from rest_framework import serializers
 from config.public_urls import absolute_media_url
 
 from .models import Category, Product, ProductColor, ProductImage, ProductSpec
-from .pricing import cash_price, non_cash_price
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -50,9 +49,6 @@ class CategorySerializer(serializers.ModelSerializer):
 class ProductColorSerializer(serializers.ModelSerializer):
     """Вариант цвета для PDP и фильтрации галереи."""
 
-    cash_price = serializers.SerializerMethodField()
-    non_cash_price = serializers.SerializerMethodField()
-
     class Meta:
         model = ProductColor
         fields = (
@@ -64,16 +60,8 @@ class ProductColorSerializer(serializers.ModelSerializer):
             "is_active",
             "price",
             "old_price",
-            "cash_price",
-            "non_cash_price",
         )
         read_only_fields = fields
-
-    def get_cash_price(self, obj) -> str:
-        return str(cash_price(obj.effective_price()))
-
-    def get_non_cash_price(self, obj) -> str:
-        return str(non_cash_price(obj.effective_price()))
 
 
 class ProductImageSerializer(serializers.ModelSerializer):
@@ -107,19 +95,11 @@ class ProductAutocompleteSerializer(serializers.ModelSerializer):
     """Минимальные поля для автодополнения поиска: id, title, slug, price, главное фото."""
 
     image = serializers.SerializerMethodField()
-    cash_price = serializers.SerializerMethodField()
-    non_cash_price = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
-        fields = ("id", "title", "slug", "sku", "price", "cash_price", "non_cash_price", "image")
+        fields = ("id", "title", "slug", "sku", "price", "image")
         read_only_fields = fields
-
-    def get_cash_price(self, obj) -> str:
-        return str(cash_price(obj.price))
-
-    def get_non_cash_price(self, obj) -> str:
-        return str(non_cash_price(obj.price))
 
     def get_image(self, obj):
         main = obj.images.filter(is_main=True).first()
@@ -150,8 +130,6 @@ class ProductListSerializer(serializers.ModelSerializer):
     colors = serializers.SerializerMethodField()
     category = CategorySerializer(read_only=True)
     discount_percent = serializers.SerializerMethodField()
-    cash_price = serializers.SerializerMethodField()
-    non_cash_price = serializers.SerializerMethodField()
     available_quantity_total = serializers.SerializerMethodField()
     availability_status = serializers.SerializerMethodField()
 
@@ -164,8 +142,6 @@ class ProductListSerializer(serializers.ModelSerializer):
             "short_description",
             "price",
             "old_price",
-            "cash_price",
-            "non_cash_price",
             "category",
             "images",
             "colors",
@@ -178,12 +154,6 @@ class ProductListSerializer(serializers.ModelSerializer):
             "availability_status",
         )
         read_only_fields = fields
-
-    def get_cash_price(self, obj) -> str:
-        return str(cash_price(obj.price))
-
-    def get_non_cash_price(self, obj) -> str:
-        return str(non_cash_price(obj.price))
 
     def get_colors(self, obj):
         """Цвета + превью первого кадра для карточки каталога (без N+1 при prefetch)."""
@@ -204,7 +174,6 @@ class ProductListSerializer(serializers.ModelSerializer):
                 request = self.context.get("request")
                 preview = absolute_media_url(request, thumb.image.url)
                 preview_alt = (thumb.alt_text or obj.title)[:255]
-            color_base = col.price if col.price is not None else obj.price
             rows.append(
                 {
                     "id": str(col.id),
@@ -215,8 +184,6 @@ class ProductListSerializer(serializers.ModelSerializer):
                     "is_active": col.is_active,
                     "price": str(col.price) if col.price is not None else None,
                     "old_price": str(col.old_price) if col.old_price is not None else None,
-                    "cash_price": str(cash_price(color_base)),
-                    "non_cash_price": str(non_cash_price(color_base)),
                     "preview_image": preview,
                     "preview_alt": preview_alt,
                 }
@@ -260,8 +227,6 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     specs = ProductSpecSerializer(many=True, read_only=True)
     category = CategorySerializer(read_only=True)
     discount_percent = serializers.SerializerMethodField()
-    cash_price = serializers.SerializerMethodField()
-    non_cash_price = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
     availability_status = serializers.SerializerMethodField()
     is_in_user_cart = serializers.SerializerMethodField()
@@ -279,8 +244,6 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "short_description",
             "price",
             "old_price",
-            "cash_price",
-            "non_cash_price",
             "category",
             "brand",
             "rating",
@@ -303,12 +266,6 @@ class ProductDetailSerializer(serializers.ModelSerializer):
 
     def get_discount_percent(self, obj):
         return obj.discount_percent
-
-    def get_cash_price(self, obj) -> str:
-        return str(cash_price(obj.price))
-
-    def get_non_cash_price(self, obj) -> str:
-        return str(non_cash_price(obj.price))
 
     def _public_stock_cached(self, obj):
         cached = getattr(obj, "_block6_public_stock", None)

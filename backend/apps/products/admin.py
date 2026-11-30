@@ -83,8 +83,6 @@ class ProductAdmin(admin.ModelAdmin):
         "is_featured",
         "created_at",
     )
-    # brand остаётся в БД/импорте 1С и в search_fields, но скрыт в карточке товара.
-    exclude = ("brand",)
     search_fields = ("title", "slug", "sku", "brand", "onec_code")
     list_filter = ("is_active", "is_featured", "category")
     prepopulated_fields = {"slug": ("title",)}

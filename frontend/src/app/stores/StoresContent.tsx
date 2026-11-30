@@ -298,15 +298,19 @@ export function StoresContent() {
   }, [stock]);
 
   const storesForStock = useMemo(() => {
-    if (!selectedProduct) return [];
     const base = city === 'all' ? stores : stores.filter(s => s.city === city);
     return base
       .map(s => ({
         store: s,
         available: stockByStore.get(s.id) ?? 0,
       }))
-      .filter(x => x.available > 0);
+      .filter(x => (selectedProduct ? true : false));
   }, [stores, city, stockByStore, selectedProduct]);
+
+  const hasStockInFilteredStores = useMemo(
+    () => (selectedProduct ? storesForStock.some(x => x.available > 0) : false),
+    [selectedProduct, storesForStock]
+  );
 
   const addToCartMutation = useMutation({
     mutationFn: async (vars: { productId: string; storeId: string }) => {
@@ -844,13 +848,16 @@ export function StoresContent() {
                   </div>
                 ) : (
                   <div className="grid gap-3 lg:grid-cols-2">
-                    {selectedProduct && storesForStock.length === 0 && (
+                    {selectedProduct && storesForStock.length > 0 && !hasStockInFilteredStores && (
                       <div className="col-span-full rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                        <p className="font-medium">Нет магазинов со свободным остатком.</p>
+                        <p className="font-medium">
+                          Кнопка «Забрать в этом магазине» выключена намеренно.
+                        </p>
                         <p className="mt-1 text-amber-900/90">
-                          В выбранном городе нет точек с положительным доступным количеством
-                          (с учётом резерва). Когда появится свободный остаток, магазины появятся в
-                          списке.
+                          По ответу API остатков для этого товара во всех показанных точках{' '}
+                          <strong>доступное количество равно нулю</strong> (нет записи склада или
+                          всё зарезервировано). Когда появится свободный остаток, бейдж покажет
+                          количество, и кнопка станет активной.
                         </p>
                       </div>
                     )}

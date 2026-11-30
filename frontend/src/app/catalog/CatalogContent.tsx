@@ -19,8 +19,7 @@ import type { ProductFilters } from '@/lib/api/services/products.service';
 import { stripDescriptionHtml } from '@/lib/format-description';
 
 import { CatalogSearchBar } from '@/components/catalog/CatalogSearchBar';
-import { CatalogBackButton } from '@/components/catalog/CatalogBackButton';
-import { useProducts, useCategories, useProductModels } from '@/lib/hooks/useProducts';
+import { useProducts, useCategories, useBrands, useProductModels } from '@/lib/hooks/useProducts';
 import type { ProductModelOption } from '@/lib/api/services/products.service';
 import { ProductCard } from '@/components/features/products/ProductCard';
 import { Button } from '@/components/ui/Button';
@@ -41,10 +40,6 @@ import {
 import { dedupeById } from '@/lib/dedupe-by-id';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { PRODUCT_CARD_GRID_CLASS } from '@/lib/theme/spacing';
-import {
-  CATALOG_MAIN_SHORTCUTS,
-  shortcutHref,
-} from '@/lib/catalog/mainShortcuts';
 
 type Ordering = NonNullable<ProductFilters['ordering']>;
 
@@ -117,8 +112,13 @@ function FilterAccordion({
 
 interface FilterFieldsProps {
   categories: Category[];
+  brands: string[];
+  brandQuery: string;
+  setBrandQuery: (v: string) => void;
   category: string;
   setCategorySlug: (slug: string) => void;
+  brand: string;
+  setBrand: (b: string) => void;
   minDraft: string;
   setMinDraft: (v: string) => void;
   maxDraft: string;
@@ -131,8 +131,13 @@ interface FilterFieldsProps {
 
 function FilterFields({
   categories,
+  brands,
+  brandQuery,
+  setBrandQuery,
   category,
   setCategorySlug,
+  brand,
+  setBrand,
   minDraft,
   setMinDraft,
   maxDraft,
@@ -142,6 +147,12 @@ function FilterFields({
   ratingMin,
   setRatingMin,
 }: FilterFieldsProps) {
+  const filteredBrands = useMemo(() => {
+    const q = brandQuery.trim().toLowerCase();
+    if (!q) return brands;
+    return brands.filter(b => b.toLowerCase().includes(q));
+  }, [brands, brandQuery]);
+
   const inStockId = 'filter-in-stock';
 
   const categoryOptions = useMemo(() => {
@@ -157,6 +168,11 @@ function FilterFields({
     return list.map((c: Category) => ({ value: c.slug, label: c.title }));
   }, [categories]);
 
+  const brandOptions = useMemo(
+    () => filteredBrands.map(b => ({ value: b, label: b })),
+    [filteredBrands]
+  );
+
   return (
     <div className="space-y-1">
       <FilterAccordion title="Категория" defaultOpen={true}>
@@ -166,6 +182,28 @@ function FilterFields({
           onChange={setCategorySlug}
           allLabel="Все категории"
         />
+      </FilterAccordion>
+
+      <FilterAccordion title="Бренд" defaultOpen={Boolean(brand)}>
+        {brands.length > 8 && (
+          <Input
+            type="search"
+            placeholder="Поиск бренда..."
+            value={brandQuery}
+            onChange={e => setBrandQuery(e.target.value)}
+            className="mb-3 w-full"
+          />
+        )}
+        {brandOptions.length === 0 ? (
+          <p className="text-xs text-foreground-muted">Нет совпадений</p>
+        ) : (
+          <FilterChoiceChips
+            options={brandOptions}
+            value={brand}
+            onChange={setBrand}
+            allLabel="Все бренды"
+          />
+        )}
       </FilterAccordion>
 
       <FilterAccordion title={`Цена, ${CURRENCY_SYMBOL}`}>
@@ -275,6 +313,7 @@ function CatalogInner({
   const [searchInput, setSearchInput] = useState(urlSearch);
   const [minDraft, setMinDraft] = useState(minUrl);
   const [maxDraft, setMaxDraft] = useState(maxUrl);
+  const [brandQuery, setBrandQuery] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const [seoOpen, setSeoOpen] = useState(false);
@@ -348,6 +387,17 @@ function CatalogInner({
       });
     },
     [categorySlugFromPath, replaceQuery, router, searchParams]
+  );
+
+  const setBrand = useCallback(
+    (b: string) => {
+      replaceQuery(p => {
+        if (b) p.set('brand', b);
+        else p.delete('brand');
+        p.delete('model');
+      });
+    },
+    [replaceQuery]
   );
 
   const setModel = useCallback(
@@ -447,7 +497,9 @@ function CatalogInner({
   const { data: categories = initialCategories ?? [] } = useCategories({
     initialData: initialCategories,
   });
-  void initialBrands;
+  const { data: brands = initialBrands ?? [] } = useBrands({
+    initialData: initialBrands,
+  });
 
   const { ref, inView } = useInView({ threshold: 0.1 });
   useEffect(() => {
@@ -466,11 +518,16 @@ function CatalogInner({
   const pageTitle = activeCategory?.title ?? 'Каталог товаров';
   const categorySeoDescription = stripDescriptionHtml(activeCategory?.description);
 
-  const mainShortcuts = useMemo(() => {
-    return CATALOG_MAIN_SHORTCUTS.map(shortcut => ({
-      shortcut,
-      href: shortcutHref(shortcut, categories, categoryPageHref),
-    }));
+  const mainSections = useMemo(() => {
+    const mains = categories
+      .filter(c => c.is_catalog_main)
+      .sort(
+        (a, b) =>
+          (a.catalog_main_sort ?? 0) - (b.catalog_main_sort ?? 0) ||
+          a.title.localeCompare(b.title, 'ru')
+      );
+    if (mains.length > 0) return mains;
+    return categories.filter(c => !c.parent);
   }, [categories]);
 
   const childCategories = useMemo(() => {
@@ -495,6 +552,7 @@ function CatalogInner({
   );
 
   const clearAllFilters = useCallback(() => {
+    setBrandQuery('');
     setSearchInput('');
     setMinDraft('');
     setMaxDraft('');
@@ -662,10 +720,6 @@ function CatalogInner({
   return (
     <div className="min-h-screen min-w-0 overflow-x-hidden bg-background">
       <PageContainer wide className="min-w-0 py-6">
-        <div className="mb-3">
-          <CatalogBackButton fallbackHref="/catalog" />
-        </div>
-
         {/* Хлебные крошки — десктоп */}
         <nav
           className="mb-4 hidden flex-wrap items-center gap-2 text-sm text-foreground-muted sm:flex"
@@ -739,35 +793,18 @@ function CatalogInner({
         </header>
 
         <div className="mb-6 w-full min-w-0 space-y-3">
-          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-stretch sm:gap-3">
-            <div className="min-w-0 flex-1">
-              <CatalogSearchBar
-                value={searchInput}
-                onChange={setSearchInput}
-                onApply={q => {
-                  setSearchInput(q);
-                  applySearch(q);
-                }}
-                onPickSuggestion={title => {
-                  setSearchInput(title);
-                  applySearch(title);
-                }}
-              />
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              className="shrink-0 whitespace-nowrap sm:self-start"
-              onClick={() => {
-                document.getElementById('missing-product-request')?.scrollIntoView({
-                  behavior: 'smooth',
-                  block: 'start',
-                });
-              }}
-            >
-              Не нашёл товар
-            </Button>
-          </div>
+          <CatalogSearchBar
+            value={searchInput}
+            onChange={setSearchInput}
+            onApply={q => {
+              setSearchInput(q);
+              applySearch(q);
+            }}
+            onPickSuggestion={title => {
+              setSearchInput(title);
+              applySearch(title);
+            }}
+          />
           <div className="flex min-w-0 w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
             {sortControl}
             <Button
@@ -803,8 +840,8 @@ function CatalogInner({
           </div>
         )}
 
-        <div className="flex gap-5 lg:gap-6">
-          <aside className="hidden w-[220px] shrink-0 lg:block xl:w-[240px]">
+        <div className="flex gap-6 lg:gap-8">
+          <aside className="hidden w-[280px] shrink-0 lg:block">
             <div className="sticky top-4 rounded-xl border border-border bg-white p-4 shadow-sm">
               <h2 className="mb-2 flex items-center gap-2 text-base font-semibold">
                 <Filter className="h-4 w-4 text-emerald-700" />
@@ -812,8 +849,13 @@ function CatalogInner({
               </h2>
               <FilterFields
                 categories={categories}
+                brands={brands}
+                brandQuery={brandQuery}
+                setBrandQuery={setBrandQuery}
                 category={category}
                 setCategorySlug={setCategorySlug}
+                brand={brand}
+                setBrand={setBrand}
                 minDraft={minDraft}
                 setMinDraft={setMinDraft}
                 maxDraft={maxDraft}
@@ -835,17 +877,22 @@ function CatalogInner({
           </aside>
 
           <main className="min-w-0 flex-1">
-            {!category && mainShortcuts.length > 0 && (
+            {!category && mainSections.length > 0 && (
               <section className="mb-8" aria-label="Главные разделы каталога">
                 <h2 className="mb-3 text-base font-semibold text-foreground">Разделы</h2>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                  {mainShortcuts.map(({ shortcut, href }) => (
+                  {mainSections.map(c => (
                     <Link
-                      key={shortcut.id}
-                      href={href}
+                      key={c.id}
+                      href={categoryPageHref(c.slug)}
                       className="rounded-xl border border-border bg-white px-3 py-4 text-sm font-medium text-foreground shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
                     >
-                      <span className="line-clamp-2">{shortcut.label}</span>
+                      <span className="line-clamp-2">{c.title}</span>
+                      {(c.children_count ?? 0) > 0 && (
+                        <span className="mt-1 block text-xs font-normal text-foreground-muted">
+                          {c.children_count} подразд.
+                        </span>
+                      )}
                     </Link>
                   ))}
                 </div>
@@ -995,7 +1042,7 @@ function CatalogInner({
               <div className="mt-3 text-sm leading-relaxed text-foreground-muted">
                 <p>
                   Каталог Ringoo — смартфоны, планшеты, наушники, ноутбуки и аксессуары с доставкой
-                  и самовывозом. Удобные фильтры по цене и рейтингу помогут быстро выбрать
+                  и самовывозом. Удобные фильтры по цене, бренду и рейтингу помогут быстро выбрать
                   технику. Рассрочка 0%, актуальные цены и отзывы покупателей — всё для уверенной
                   покупки онлайн и в магазинах сети.
                 </p>
@@ -1007,7 +1054,7 @@ function CatalogInner({
             <div className="hidden text-sm leading-relaxed text-foreground-muted sm:block">
               <p>
                 Каталог Ringoo — смартфоны, планшеты, наушники, ноутбуки и аксессуары с доставкой и
-                самовывозом. Удобные фильтры по цене и рейтингу помогут быстро выбрать
+                самовывозом. Удобные фильтры по цене, бренду и рейтингу помогут быстро выбрать
                 технику. Рассрочка 0%, актуальные цены и отзывы покупателей — всё для уверенной
                 покупки онлайн и в магазинах сети.
               </p>
@@ -1041,8 +1088,13 @@ function CatalogInner({
             <div className="p-4">
               <FilterFields
                 categories={categories}
+                brands={brands}
+                brandQuery={brandQuery}
+                setBrandQuery={setBrandQuery}
                 category={category}
                 setCategorySlug={setCategorySlug}
+                brand={brand}
+                setBrand={setBrand}
                 minDraft={minDraft}
                 setMinDraft={setMinDraft}
                 maxDraft={maxDraft}

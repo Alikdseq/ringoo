@@ -111,8 +111,7 @@ class PaymentForgerySecurityTests(TestCase):
         )
         self.assertTrue(ser.is_valid(), ser.errors)
         self.assertEqual(ser.validated_data["delivery_cost"], Decimal("0"))
-        # online = безнал → base × 1.20
-        self.assertEqual(ser.validated_data["total_amount"], Decimal("1200.00"))
+        self.assertEqual(ser.validated_data["total_amount"], Decimal("1000.00"))
         self.assertNotIn("status", ser.validated_data)
         self.assertNotIn("paid", ser.validated_data)
         self.assertNotIn("is_paid", ser.validated_data)

@@ -306,30 +306,6 @@ class Stock(models.Model):
         return sum_available_quantity(qs)
 
     @classmethod
-    def _public_rows_with_positive_available(
-        cls, buckets: dict[str, dict], order: list[str]
-    ) -> list[dict]:
-        """
-        Публичная витрина: только точки с available_quantity > 0.
-        Формула available уже заложена в buckets (max(0, qty - reserved)).
-        Админ/StockAdmin и сырые Stock не затрагиваются.
-        """
-        out: list[dict] = []
-        for key in order:
-            row = buckets[key]
-            if int(row.get("available_quantity") or 0) <= 0:
-                continue
-            out.append(
-                {
-                    "product": row["product"],
-                    "store": row["store"],
-                    "quantity": row["quantity"],
-                    "available_quantity": row["available_quantity"],
-                }
-            )
-        return out
-
-    @classmethod
     def public_stock_rows_from_prefetched(cls, rows, *, product_id) -> list[dict]:
         """Агрегация серий по магазинам из prefetch (ONEC-010, без доп. SQL)."""
         buckets: dict[str, dict] = {}
@@ -352,14 +328,24 @@ class Stock(models.Model):
             buckets[sid]["quantity"] += int(row.quantity)
             buckets[sid]["available_quantity"] += max(0, int(row.quantity) - int(row.reserved_quantity))
         order.sort(key=lambda sid: (buckets[sid]["_city"], buckets[sid]["_name"], sid))
-        return cls._public_rows_with_positive_available(buckets, order)
+        out = []
+        for sid in order:
+            row = buckets[sid]
+            out.append(
+                {
+                    "product": row["product"],
+                    "store": row["store"],
+                    "quantity": row["quantity"],
+                    "available_quantity": row["available_quantity"],
+                }
+            )
+        return out
 
     @classmethod
     def aggregated_public_stock_for_product(cls, product_id) -> list[dict]:
         """
         ONEC-010: одна строка на активный магазин с суммой quantity / available
         по всем сериям. Порядок: city, name.
-        Публично — только available_quantity > 0.
         """
         qs = (
             cls.objects.filter(product_id=product_id, store__is_active=True)
@@ -380,14 +366,13 @@ class Stock(models.Model):
                 order.append(sid)
             buckets[sid]["quantity"] += int(row.quantity)
             buckets[sid]["available_quantity"] += max(0, int(row.quantity) - int(row.reserved_quantity))
-        return cls._public_rows_with_positive_available(buckets, order)
+        return [buckets[sid] for sid in order]
 
     @classmethod
     def aggregated_public_stock_for_store(cls, store_id) -> list[dict]:
         """
         Публичные остатки магазина: одна строка на активный товар,
         сумма по сериям (без reserved / seriesId). «Склад» не исключается.
-        Публично — только available_quantity > 0.
         """
         qs = (
             cls.objects.filter(
@@ -412,7 +397,7 @@ class Stock(models.Model):
                 order.append(pid)
             buckets[pid]["quantity"] += int(row.quantity)
             buckets[pid]["available_quantity"] += max(0, int(row.quantity) - int(row.reserved_quantity))
-        return cls._public_rows_with_positive_available(buckets, order)
+        return [buckets[pid] for pid in order]
 
     @classmethod
     def reserve_series_atomic(cls, product_id, store_id, series_id, amount=1):

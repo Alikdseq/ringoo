@@ -49,10 +49,6 @@ export function StoreSelector({
   disabledStoreIds = [],
 }: StoreSelectorProps) {
   const disabledSet = useMemo(() => new Set(disabledStoreIds), [disabledStoreIds]);
-  const selectIfEnabled = (storeId: string) => {
-    if (disabledSet.has(storeId)) return;
-    onSelectStore(storeId);
-  };
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<StoreSort>('default');
   const [geo, setGeo] = useState<GeoState>({ status: 'idle' });
@@ -207,12 +203,14 @@ export function StoreSelector({
                         ? 'hover:bg-zinc-50 dark:hover:bg-zinc-900/60'
                         : undefined
                   )}
-                  onClick={() => selectIfEnabled(store.id)}
+                  onClick={() => {
+                    if (!disabled) onSelectStore(store.id);
+                  }}
                   onKeyDown={e => {
                     if (disabled) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      selectIfEnabled(store.id);
+                      onSelectStore(store.id);
                     }
                   }}
                 >
@@ -244,11 +242,9 @@ export function StoreSelector({
       <div>
         <h3 className="mb-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">{mapTitle}</h3>
         <StoresMap
-          stores={filteredAndSortedStores.filter(s => !disabledSet.has(s.id))}
-          selectedStoreId={
-            selectedStoreId && !disabledSet.has(selectedStoreId) ? selectedStoreId : null
-          }
-          onSelectStore={selectIfEnabled}
+          stores={filteredAndSortedStores}
+          selectedStoreId={selectedStoreId}
+          onSelectStore={onSelectStore}
         />
       </div>
     </div>

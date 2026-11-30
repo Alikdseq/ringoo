@@ -31,7 +31,6 @@ from .cache_utils import (
 )
 from .catalog_filters import aggregate_product_models, apply_catalog_filters
 from .models import Category, Product, ProductColor, ProductImage
-from .search_relevance import EXPLICIT_CATALOG_ORDERINGS, order_by_search_relevance
 from .search_synonyms import get_search_terms
 from .serializers import (
     CategorySerializer,
@@ -206,14 +205,10 @@ class ProductListView(ListAPIView):
                     ),
                 ),
             )
+            .order_by(*base_order)
         )
 
-        qs = apply_catalog_filters(qs, self.request.query_params)
-        search = (self.request.query_params.get("search") or "").strip()
-        # Релевантность только при дефолтной/нейтральной сортировке — не ломаем price/rating.
-        if search and order not in EXPLICIT_CATALOG_ORDERINGS:
-            return order_by_search_relevance(qs, search, base_order)
-        return qs.order_by(*base_order)
+        return apply_catalog_filters(qs, self.request.query_params)
 
 
 class ProductModelsListView(APIView):
@@ -313,9 +308,8 @@ class ProductAutocompleteView(APIView):
                         "sort_order", "created_at"
                     ),
                 ),
-            )
+            )[:10]
         )
-        qs = order_by_search_relevance(qs, q, ("title", "id"))[:10]
         serializer = ProductAutocompleteSerializer(qs, many=True)
         data = serializer.data
         cache.set(cache_key, data, timeout=60)

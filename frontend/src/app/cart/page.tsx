@@ -12,46 +12,20 @@ import { PlaceholderBlock } from '@/components/ui/PlaceholderBlock';
 import { FreeDeliveryHighlight } from '@/components/ui/FreeDeliveryBadge';
 import { CartItem } from '@/components/features/cart/CartItem';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
-import { calcCashPrice, calcNonCashPrice, formatMoneyRu } from '@/lib/product-pricing';
 import { getFriendlyErrorMessage } from '@/lib/errors';
 import { Ringik } from '@/components/ringik/Ringik';
 import { PageContainer } from '@/components/layout/PageContainer';
-
-function sumLines(amounts: string[]): string {
-  let kopecks = 0n;
-  for (const a of amounts) {
-    const [whole, frac = '0'] = calcCashPrice(a).split('.');
-    kopecks += BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0').slice(0, 2));
-  }
-  const rub = kopecks / 100n;
-  const kop = kopecks % 100n;
-  return `${rub.toString()}.${kop.toString().padStart(2, '0')}`;
-}
 
 export default function CartPage() {
   const { data: cart, isLoading, isError, error, refetch } = useCart();
   const updateMutation = useUpdateCartItem();
   const removeMutation = useRemoveCartItem();
 
+  const totalAmount = cart?.total_amount ?? '0.00';
+
   const isEmpty = !cart || cart.items.length === 0;
 
   const items = useMemo(() => cart?.items ?? [], [cart]);
-  const dualTotals = useMemo(() => {
-    const cashLines: string[] = [];
-    const nonCashLines: string[] = [];
-    for (const item of items) {
-      const base = item.price_at_add || item.product.price || '0';
-      const cash = calcCashPrice(base);
-      const nonCash = calcNonCashPrice(base);
-      const [cw, cf = '0'] = cash.split('.');
-      const [nw, nf = '0'] = nonCash.split('.');
-      const cKop = (BigInt(cw) * 100n + BigInt(cf.padEnd(2, '0').slice(0, 2))) * BigInt(item.quantity);
-      const nKop = (BigInt(nw) * 100n + BigInt(nf.padEnd(2, '0').slice(0, 2))) * BigInt(item.quantity);
-      cashLines.push(`${cKop / 100n}.${(cKop % 100n).toString().padStart(2, '0')}`);
-      nonCashLines.push(`${nKop / 100n}.${(nKop % 100n).toString().padStart(2, '0')}`);
-    }
-    return { cash: sumLines(cashLines), nonCash: sumLines(nonCashLines) };
-  }, [items]);
 
   if (isLoading) {
     return (
@@ -156,20 +130,11 @@ export default function CartPage() {
           <Card className="space-y-4">
             <h2 className="text-lg font-semibold text-foreground">Итоги</h2>
             <div className="space-y-3 text-sm">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-foreground-muted">Сумма товаров</span>
-                  <span className="font-medium text-foreground">
-                    {formatMoneyRu(dualTotals.cash)} {CURRENCY_SYMBOL}
-                  </span>
-                </div>
-                <p className="text-right text-[11px] text-foreground-muted">Цена со скидкой</p>
-                <div className="flex items-center justify-between">
-                  <span className="text-foreground-muted" />
-                  <span className="text-sm text-foreground-muted">
-                    {formatMoneyRu(dualTotals.nonCash)} {CURRENCY_SYMBOL}
-                  </span>
-                </div>
+              <div className="flex items-center justify-between">
+                <span className="text-foreground-muted">Сумма товаров</span>
+                <span className="font-medium text-foreground">
+                  {totalAmount} {CURRENCY_SYMBOL}
+                </span>
               </div>
               {/* B8-011: UI промокода скрыт — validate API есть, но apply к cart/order не подключён
                   и PROMOCODES_ENABLED по умолчанию выкл. Не имитируем скидку на клиенте. */}

@@ -8,19 +8,9 @@ import type { CartItem as CartItemType } from '@/types';
 import { Card } from '@/components/ui/Card';
 import { getMediaUrl } from '@/lib/image-url';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
-import { calcCashPrice, calcNonCashPrice, formatMoneyRu } from '@/lib/product-pricing';
 import { usePrefersReducedMotion } from '@/lib/hooks/usePrefersReducedMotion';
 import { TOUCH_TARGET_MOBILE_CLASS } from '@/lib/theme/spacing';
 import { cn } from '@/lib/theme/utils';
-
-function multiplyMoney(unit: string, qty: number): string {
-  const [whole, frac = '0'] = calcCashPrice(unit).split('.');
-  const kopecks = BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0').slice(0, 2));
-  const total = kopecks * BigInt(qty);
-  const rub = total / 100n;
-  const kop = total % 100n;
-  return `${rub.toString()}.${kop.toString().padStart(2, '0')}`;
-}
 
 interface CartItemProps {
   item: CartItemType;
@@ -34,11 +24,6 @@ export function CartItem({ item, onIncrease, onDecrease, onRemove }: CartItemPro
   const product = item.product;
   const mainImage = product.images?.[0];
   const imageSrc = mainImage ? getMediaUrl(mainImage.image) : null;
-  const baseUnit = item.price_at_add || product.price || '0';
-  const cashUnit = calcCashPrice(baseUnit);
-  const nonCashUnit = calcNonCashPrice(baseUnit);
-  const cashLine = multiplyMoney(cashUnit, item.quantity);
-  const nonCashLine = multiplyMoney(nonCashUnit, item.quantity);
 
   const qtyBtnClass = cn(
     'inline-flex items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 active:bg-zinc-200 dark:hover:bg-zinc-800 dark:active:bg-zinc-700',
@@ -84,15 +69,9 @@ export function CartItem({ item, onIncrease, onDecrease, onRemove }: CartItemPro
                   Цвет: {item.color.label}
                 </p>
               ) : null}
-              <div className="mt-1 space-y-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                <p>
-                  {formatMoneyRu(cashUnit)} {CURRENCY_SYMBOL}
-                  <span className="ml-1 text-[11px]">Цена со скидкой</span>
-                </p>
-                <p>
-                  {formatMoneyRu(nonCashUnit)} {CURRENCY_SYMBOL}
-                </p>
-              </div>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                Цена за шт.: {item.price_at_add} {CURRENCY_SYMBOL}
+              </p>
             </div>
             <button
               type="button"
@@ -126,13 +105,9 @@ export function CartItem({ item, onIncrease, onDecrease, onRemove }: CartItemPro
                 <Plus className="h-4 w-4" />
               </button>
             </div>
-            <div className="text-right text-sm">
-              <p className="font-semibold text-zinc-900 dark:text-zinc-50">
-                {formatMoneyRu(cashLine)} {CURRENCY_SYMBOL}
-              </p>
-              <p className="text-[11px] text-zinc-500">Цена со скидкой</p>
-              <p className="text-xs text-zinc-500">
-                {formatMoneyRu(nonCashLine)} {CURRENCY_SYMBOL}
+            <div className="text-right">
+              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                {item.item_total} {CURRENCY_SYMBOL}
               </p>
             </div>
           </div>

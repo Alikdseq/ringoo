@@ -263,7 +263,6 @@ class OrderCreateSerializer(serializers.Serializer):
             return attrs
 
         from apps.products.models import ProductColor
-        from apps.products.pricing import unit_price_for_payment
 
         ids = [item["product_id"] for item in items]
         products = Product.objects.filter(id__in=ids, is_active=True).prefetch_related("colors")
@@ -298,16 +297,13 @@ class OrderCreateSerializer(serializers.Serializer):
                             }
                         }
                     )
-                base_unit = Decimal(color.effective_price())
+                unit = Decimal(color.effective_price())
             else:
                 if active_colors:
                     raise serializers.ValidationError(
                         {"items": {idx: {"color_id": ("Для этого товара необходимо выбрать цвет.")}}}
                     )
-                base_unit = Decimal(p.price)
-
-            # Наценка/скидка по способу оплаты — только от базовой цены каталога (идемпотентно).
-            unit = unit_price_for_payment(base_unit, payment_type)
+                unit = Decimal(p.price)
 
             expected = item.get("expected_unit_price")
             if expected is not None and Decimal(expected) != unit:
@@ -319,8 +315,6 @@ class OrderCreateSerializer(serializers.Serializer):
                         "color_label": color.label if color else "",
                         "expected_unit_price": str(Decimal(expected)),
                         "actual_unit_price": str(unit),
-                        "base_unit_price": str(base_unit),
-                        "payment_type": payment_type,
                         "quantity": qty,
                     }
                 )

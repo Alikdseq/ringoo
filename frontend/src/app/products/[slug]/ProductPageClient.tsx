@@ -17,17 +17,16 @@ import { ProductTabs } from '@/components/features/products/ProductTabs';
 import { ProductDetailRecommendations } from '@/components/features/products/ProductDetailRecommendations';
 import { FreeDeliveryBadge } from '@/components/ui/FreeDeliveryBadge';
 import { useProduct } from '@/lib/hooks/useProducts';
+import { CURRENCY_SYMBOL } from '@/lib/constants';
 import { getSpecValue, getSpecValues } from '@/lib/utils/product-specs';
 import { Ringik, useRingikIntersectionTrigger } from '@/components/ringik/Ringik';
 import { recordRecentlyViewedProduct } from '@/lib/recently-viewed-products';
 import { useUiMode } from '@/lib/providers/UiModeProvider';
 import { addToCartButtonLabel } from '@/lib/ui-mode/copy';
 import { resolveProductDisplayPrice } from '@/lib/product-pricing';
-import { DualPrice } from '@/components/features/products/DualPrice';
 import { mergeColorGroups } from '@/lib/product-colors';
 import { ProductColorPicker } from '@/components/features/products/ProductColorPicker';
 import { PageContainer } from '@/components/layout/PageContainer';
-import { CatalogBackButton } from '@/components/catalog/CatalogBackButton';
 
 const ProductMediaArea = dynamic(
   () =>
@@ -114,7 +113,6 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
 
   const stockList = product.stock ?? [];
   // ONEC-010: суммируем серии одного магазина (на случай сырых строк без агрегации API).
-  // Публично — только available > 0 (defense-in-depth; Backend тоже фильтрует).
   const productStores = (() => {
     const byStore = new Map<string, number>();
     for (const stock of stockList) {
@@ -127,7 +125,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
     return stores
       .map(store => {
         const quantity = byStore.get(store.id);
-        if (quantity == null || quantity <= 0) return null;
+        if (quantity == null) return null;
         return { store, quantity };
       })
       .filter((item): item is { store: Store; quantity: number } => Boolean(item));
@@ -136,17 +134,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
   const selectedStoreAvailable =
     selectedStoreId == null
       ? null
-      : (productStores.find(item => item.store.id === selectedStoreId)?.quantity ?? null);
-
-  // Сброс выбора, если магазин пропал из публичного списка (available стал 0).
-  useEffect(() => {
-    if (
-      selectedStoreId &&
-      !productStores.some(item => item.store.id === selectedStoreId)
-    ) {
-      setSelectedStoreId(null);
-    }
-  }, [selectedStoreId, productStores]);
+      : (productStores.find(item => item.store.id === selectedStoreId)?.quantity ?? 0);
 
   const isOutOfStock =
     product.availability_status === 'out_of_stock' ||
@@ -187,18 +175,19 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
                     'Премиальные материалы и точная посадка под устройство.'}
                 </p>
               </div>
-              <div
-                ref={priceRef}
-                className="relative shrink-0 text-left sm:text-right"
-                data-seo-price={displayPrice.cash_price ?? ''}
-              >
-                <DualPrice
-                  cashPrice={displayPrice.cash_price}
-                  nonCashPrice={displayPrice.non_cash_price}
-                  size="pdp"
-                  align="right"
-                  className="sm:items-end"
-                />
+              <div ref={priceRef} className="relative shrink-0 text-left sm:text-right">
+                <p
+                  className="text-3xl font-semibold leading-none text-foreground sm:text-[44px] lg:text-[56px]"
+                  data-seo-price={displayPrice.price ?? ''}
+                >
+                  {displayPrice.price ? Math.round(Number(displayPrice.price)) : '—'}
+                </p>
+                {displayPrice.old_price && (
+                  <p className="text-base text-foreground-muted line-through">
+                    {Math.round(Number(displayPrice.old_price))} {CURRENCY_SYMBOL}
+                  </p>
+                )}
+                <p className="text-sm text-foreground-muted">{CURRENCY_SYMBOL}</p>
 
                 <Ringik
                   pose="sitting"
@@ -276,9 +265,9 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
               </Button>
             </div>
 
-            <div className="mt-4">
-              <CatalogBackButton fallbackHref="/catalog" label="Назад" className="text-info" />
-            </div>
+            <Link href="/catalog" className="mt-4 inline-flex text-sm text-info hover:underline">
+              ← Назад в каталог
+            </Link>
           </div>
         </div>
 
