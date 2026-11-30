@@ -17,7 +17,6 @@ import { useCartFly } from '@/lib/providers/CartFlyProvider';
 import { useAddToCart } from '@/lib/hooks/useCart';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useWishlist } from '@/lib/hooks/useWishlist';
-import { CURRENCY_SYMBOL } from '@/lib/constants';
 import { useUiMode } from '@/lib/providers/UiModeProvider';
 import { addToCartAriaLabel } from '@/lib/ui-mode/copy';
 import { cn } from '@/lib/theme/utils';
@@ -29,6 +28,7 @@ import {
 } from '@/lib/product-colors';
 import { catalogCardImageClassName } from '@/lib/product-image-boost';
 import { resolveProductDisplayPrice } from '@/lib/product-pricing';
+import { DualPrice } from '@/components/features/products/DualPrice';
 import { dedupeById } from '@/lib/dedupe-by-id';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Navigation, Pagination } from 'swiper/modules';
@@ -444,16 +444,11 @@ export function ProductCard({
               </motion.div>
             </div>
             <div className="mt-3 flex items-start justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                <span className="text-[19px] font-semibold text-foreground sm:text-[20px]">
-                  {Math.round(Number(displayPrice.price))} {CURRENCY_SYMBOL}
-                </span>
-                {displayPrice.old_price && (
-                  <span className="text-sm text-foreground-muted line-through">
-                    {Math.round(Number(displayPrice.old_price))} {CURRENCY_SYMBOL}
-                  </span>
-                )}
-              </div>
+              <DualPrice
+                cashPrice={displayPrice.cash_price}
+                nonCashPrice={displayPrice.non_cash_price}
+                size="card"
+              />
               <div className="flex shrink-0 flex-col gap-2 md:hidden">
                 <motion.div
                   animate={isAdding ? { scale: [1, 0.92, 1.06, 1] } : { scale: 1 }}

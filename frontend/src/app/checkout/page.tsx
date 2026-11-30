@@ -30,6 +30,10 @@ import { FreeDeliveryBadge } from '@/components/ui/FreeDeliveryBadge';
 import { StoreSelector } from '@/components/features/stores/StoreSelector';
 import { AddressAutocomplete } from '@/components/features/maps/AddressAutocomplete';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
+import {
+  formatMoneyRu,
+  unitPriceForPayment,
+} from '@/lib/product-pricing';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { getAddresses } from '@/lib/api/services/addresses.service';
 import { mergeCheckoutFromUser } from '@/lib/user-profile-form';
@@ -314,8 +318,20 @@ export default function CheckoutPage() {
   const checkoutBusy = createOrderMutation.isPending || isRedirectingToPay;
 
   const items = useMemo(() => cart?.items ?? [], [cart]);
-  /** Сумма с сервера; итог заказа на бэкенде пересчитывается из каталога — показываем ту же базу без демо-скидок. */
-  const cartTotal = useMemo(() => (cart ? parseFloat(cart.total_amount) || 0 : 0), [cart]);
+  /**
+   * Итог витрины: от базовой цены корзины × способ оплаты.
+   * Финальную сумму всё равно пересчитает backend при создании заказа.
+   */
+  const cartTotal = useMemo(() => {
+    if (!items.length) return 0;
+    let sum = 0;
+    for (const item of items) {
+      const base = item.price_at_add || item.product.price || '0';
+      const unit = unitPriceForPayment(base, payment.paymentType);
+      sum += Number(unit) * item.quantity;
+    }
+    return sum;
+  }, [items, payment.paymentType]);
 
   const { data: storesData } = useQuery({
     queryKey: ['stores', 'active'],
@@ -474,7 +490,10 @@ export default function CheckoutPage() {
         product_id: item.product.id,
         quantity: item.quantity,
         color_id: item.color?.id || null,
-        expected_unit_price: item.price_at_add || item.product.price || null,
+        expected_unit_price: unitPriceForPayment(
+          item.price_at_add || item.product.price || '0',
+          payment.paymentType
+        ),
       })),
       total_amount: String(cartTotal.toFixed(2)),
       delivery_cost: '0',
@@ -647,11 +666,28 @@ export default function CheckoutPage() {
                         {item.product.title}
                       </p>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {item.quantity} × {item.price_at_add} {CURRENCY_SYMBOL}
+                        {item.quantity} ×{' '}
+                        {formatMoneyRu(
+                          unitPriceForPayment(
+                            item.price_at_add || item.product.price || '0',
+                            payment.paymentType
+                          )
+                        )}
+                        &nbsp;{CURRENCY_SYMBOL}
                       </p>
                     </div>
-                    <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                      {item.item_total} {CURRENCY_SYMBOL}
+                    <p className="whitespace-nowrap text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                      {formatMoneyRu(
+                        (
+                          Number(
+                            unitPriceForPayment(
+                              item.price_at_add || item.product.price || '0',
+                              payment.paymentType
+                            )
+                          ) * item.quantity
+                        ).toFixed(2)
+                      )}
+                      &nbsp;{CURRENCY_SYMBOL}
                     </p>
                   </li>
                 ))}
@@ -989,14 +1025,18 @@ export default function CheckoutPage() {
             <div className="space-y-2 text-sm">
               <div className="flex items-center justify-between">
                 <span className="text-zinc-500 dark:text-zinc-400">Сумма товаров</span>
-                <span className="font-medium text-zinc-900 dark:text-zinc-50">
-                  {cartTotal.toFixed(2)} {CURRENCY_SYMBOL}
+                <span className="whitespace-nowrap font-medium text-zinc-900 dark:text-zinc-50">
+                  {payment.paymentType
+                    ? `${formatMoneyRu(cartTotal.toFixed(2))}\u00a0${CURRENCY_SYMBOL}`
+                    : 'Выберите оплату'}
                 </span>
               </div>
               <div className="mt-2 flex items-center justify-between border-t border-dashed border-zinc-200 pt-2 text-sm dark:border-zinc-800">
                 <span className="font-medium text-zinc-900 dark:text-zinc-50">Итого к оплате</span>
-                <span className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
-                  {cartTotal.toFixed(2)} {CURRENCY_SYMBOL}
+                <span className="whitespace-nowrap text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+                  {payment.paymentType
+                    ? `${formatMoneyRu(cartTotal.toFixed(2))}\u00a0${CURRENCY_SYMBOL}`
+                    : '—'}
                 </span>
               </div>
             </div>
@@ -1046,7 +1086,9 @@ export default function CheckoutPage() {
           <div className="min-w-0 flex-1">
             <p className="text-xs text-zinc-500">Итого</p>
             <p className="truncate text-base font-semibold tabular-nums text-zinc-900">
-              {cartTotal.toFixed(2)} {CURRENCY_SYMBOL}
+              {payment.paymentType
+                ? `${formatMoneyRu(cartTotal.toFixed(2))}\u00a0${CURRENCY_SYMBOL}`
+                : '—'}
             </p>
           </div>
           <Button

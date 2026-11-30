@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import { getProductAutocomplete } from '@/lib/api/services/products.service';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
+import { calcNonCashPrice } from '@/lib/product-pricing';
 import { getMediaUrl } from '@/lib/image-url';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/theme/utils';
@@ -142,8 +143,18 @@ export function CatalogSearchBar({
                         {item.title}
                       </span>
                       {item.price != null && (
-                        <span className="mt-0.5 block text-xs text-foreground-muted">
-                          {Math.round(Number(item.price)).toLocaleString('ru-RU')} {CURRENCY_SYMBOL}
+                        <span className="mt-0.5 block whitespace-nowrap text-xs text-foreground-muted">
+                          {Math.round(
+                            Number(item.non_cash_price ?? calcNonCashPrice(item.price))
+                          ).toLocaleString('ru-RU')}
+                          &nbsp;{CURRENCY_SYMBOL}
+                          <span className="ml-1 text-[10px]">
+                            / со скидкой{' '}
+                            {Math.round(
+                              Number(item.cash_price ?? item.price)
+                            ).toLocaleString('ru-RU')}
+                            &nbsp;{CURRENCY_SYMBOL}
+                          </span>
                         </span>
                       )}
                     </span>

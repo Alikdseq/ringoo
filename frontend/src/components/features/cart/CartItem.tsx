@@ -7,6 +7,12 @@ import { Minus, Plus, Trash2 } from 'lucide-react';
 import type { CartItem as CartItemType } from '@/types';
 import { Card } from '@/components/ui/Card';
 import { getMediaUrl } from '@/lib/image-url';
+import { DualPrice } from '@/components/features/products/DualPrice';
+import {
+  calcCashPrice,
+  calcNonCashPrice,
+  formatMoneyRu,
+} from '@/lib/product-pricing';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
 import { usePrefersReducedMotion } from '@/lib/hooks/usePrefersReducedMotion';
 import { TOUCH_TARGET_MOBILE_CLASS } from '@/lib/theme/spacing';
@@ -24,6 +30,15 @@ export function CartItem({ item, onIncrease, onDecrease, onRemove }: CartItemPro
   const product = item.product;
   const mainImage = product.images?.[0];
   const imageSrc = mainImage ? getMediaUrl(mainImage.image) : null;
+
+  // Корзина хранит базовую цену каталога (1С); две цены считаем от неё.
+  const base = item.price_at_add || product.price || '0';
+  const cashUnit = calcCashPrice(base);
+  const nonCashUnit = calcNonCashPrice(base);
+  const qty = item.quantity;
+  // Линия = unit × qty (без повторной наценки на сумму).
+  const cashLine = calcCashPrice((Number(cashUnit) * qty).toFixed(2));
+  const nonCashLine = calcCashPrice((Number(nonCashUnit) * qty).toFixed(2));
 
   const qtyBtnClass = cn(
     'inline-flex items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 active:bg-zinc-200 dark:hover:bg-zinc-800 dark:active:bg-zinc-700',
@@ -69,9 +84,10 @@ export function CartItem({ item, onIncrease, onDecrease, onRemove }: CartItemPro
                   Цвет: {item.color.label}
                 </p>
               ) : null}
-              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                Цена за шт.: {item.price_at_add} {CURRENCY_SYMBOL}
-              </p>
+              <div className="mt-1">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">Цена за шт.</p>
+                <DualPrice cashPrice={cashUnit} nonCashPrice={nonCashUnit} size="inline" />
+              </div>
             </div>
             <button
               type="button"
@@ -106,8 +122,12 @@ export function CartItem({ item, onIncrease, onDecrease, onRemove }: CartItemPro
               </button>
             </div>
             <div className="text-right">
-              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                {item.item_total} {CURRENCY_SYMBOL}
+              <p className="whitespace-nowrap text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                {formatMoneyRu(nonCashLine)}&nbsp;{CURRENCY_SYMBOL}
+              </p>
+              <p className="text-xs text-zinc-500">Цена со скидкой</p>
+              <p className="whitespace-nowrap text-xs text-zinc-500">
+                {formatMoneyRu(cashLine)}&nbsp;{CURRENCY_SYMBOL}
               </p>
             </div>
           </div>

@@ -17,13 +17,13 @@ import { ProductTabs } from '@/components/features/products/ProductTabs';
 import { ProductDetailRecommendations } from '@/components/features/products/ProductDetailRecommendations';
 import { FreeDeliveryBadge } from '@/components/ui/FreeDeliveryBadge';
 import { useProduct } from '@/lib/hooks/useProducts';
-import { CURRENCY_SYMBOL } from '@/lib/constants';
 import { getSpecValue, getSpecValues } from '@/lib/utils/product-specs';
 import { Ringik, useRingikIntersectionTrigger } from '@/components/ringik/Ringik';
 import { recordRecentlyViewedProduct } from '@/lib/recently-viewed-products';
 import { useUiMode } from '@/lib/providers/UiModeProvider';
 import { addToCartButtonLabel } from '@/lib/ui-mode/copy';
 import { resolveProductDisplayPrice } from '@/lib/product-pricing';
+import { DualPrice } from '@/components/features/products/DualPrice';
 import { mergeColorGroups } from '@/lib/product-colors';
 import { ProductColorPicker } from '@/components/features/products/ProductColorPicker';
 import { PageContainer } from '@/components/layout/PageContainer';
@@ -175,19 +175,17 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
                     'Премиальные материалы и точная посадка под устройство.'}
                 </p>
               </div>
-              <div ref={priceRef} className="relative shrink-0 text-left sm:text-right">
-                <p
-                  className="text-3xl font-semibold leading-none text-foreground sm:text-[44px] lg:text-[56px]"
-                  data-seo-price={displayPrice.price ?? ''}
-                >
-                  {displayPrice.price ? Math.round(Number(displayPrice.price)) : '—'}
-                </p>
-                {displayPrice.old_price && (
-                  <p className="text-base text-foreground-muted line-through">
-                    {Math.round(Number(displayPrice.old_price))} {CURRENCY_SYMBOL}
-                  </p>
-                )}
-                <p className="text-sm text-foreground-muted">{CURRENCY_SYMBOL}</p>
+              <div
+                ref={priceRef}
+                className="relative shrink-0 text-left sm:text-right"
+                data-seo-price={displayPrice.price ?? ''}
+              >
+                <DualPrice
+                  cashPrice={displayPrice.cash_price}
+                  nonCashPrice={displayPrice.non_cash_price}
+                  size="pdp"
+                  align="right"
+                />
 
                 <Ringik
                   pose="sitting"
