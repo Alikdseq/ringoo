@@ -56,9 +56,9 @@ export const HEADER_PILL_CLASS =
 export const PRODUCT_CARD_GRID_CLASS =
   'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-7';
 
-/** Сетка только каталога: шире карточки на 2xl за счёт 4 колонок */
+/** Сетка только каталога: на десктопе ровно 3 колонки (шире карточки) */
 export const CATALOG_PRODUCT_CARD_GRID_CLASS =
-  'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-6 xl:grid-cols-3 2xl:grid-cols-4 2xl:gap-7';
+  'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-7';
 
 /** Иконки хедера: компакт на узких экранах, стабильный размер на md+ */
 export const HEADER_ICON_BUTTON_CLASS =

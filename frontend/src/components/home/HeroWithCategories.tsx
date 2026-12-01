@@ -23,28 +23,27 @@ import {
   QuickCatalogOfficialMobile,
 } from '@/components/home/QuickCatalogOfficial';
 import { BLUR_DATA_URL } from '@/lib/performance/blur-placeholders';
-import { useCategories } from '@/lib/hooks/useProducts';
 import {
   categoryPageHref,
   shortcutById,
   shortcutHref,
 } from '@/lib/catalog/mainShortcuts';
+import { useCategories } from '@/lib/hooks/useProducts';
 
+/** Статический href из locales всегда кликабелен; API только уточняет slug при успехе. */
 function resolveHeroItem(
   item: HomePageHeroSideCategory,
-  categories: Parameters<typeof shortcutHref>[1],
-  categoriesReady: boolean
+  categories: Parameters<typeof shortcutHref>[1]
 ): HomePageHeroSideCategory {
   const shortcut = shortcutById(item.slug);
-  if (!shortcut) return { ...item, pending: !categoriesReady };
-  if (!categoriesReady) {
-    return { ...item, href: '', pending: true };
+  if (!shortcut || categories.length === 0) {
+    return { ...item, pending: false };
   }
   const href = shortcutHref(shortcut, categories, categoryPageHref);
   return {
     ...item,
-    href: href ?? '',
-    pending: !href,
+    href: href ?? item.href,
+    pending: false,
   };
 }
 
@@ -52,24 +51,22 @@ export function HeroWithCategories() {
   const { mode } = useUiMode();
   const homeCopy = useHomePageCopy();
   const quickCatalog = homeCopy.quickCatalog;
-  const { data: categories = [], isLoading: categoriesLoading, isFetched } = useCategories();
-  const categoriesReady = isFetched && !categoriesLoading;
+  const { data: categories = [] } = useCategories();
   const heroLeftRaw = homeCopy.heroSideCategoriesLeft ?? [];
   const heroRightRaw = homeCopy.heroSideCategoriesRight ?? [];
   const heroFullRaw = homeCopy.heroFullWidthCategory;
 
   const heroLeft = useMemo(
-    () => heroLeftRaw.map(item => resolveHeroItem(item, categories, categoriesReady)),
-    [heroLeftRaw, categories, categoriesReady]
+    () => heroLeftRaw.map(item => resolveHeroItem(item, categories)),
+    [heroLeftRaw, categories]
   );
   const heroRight = useMemo(
-    () => heroRightRaw.map(item => resolveHeroItem(item, categories, categoriesReady)),
-    [heroRightRaw, categories, categoriesReady]
+    () => heroRightRaw.map(item => resolveHeroItem(item, categories)),
+    [heroRightRaw, categories]
   );
   const heroFull = useMemo(
-    () =>
-      heroFullRaw ? resolveHeroItem(heroFullRaw, categories, categoriesReady) : undefined,
-    [heroFullRaw, categories, categoriesReady]
+    () => (heroFullRaw ? resolveHeroItem(heroFullRaw, categories) : undefined),
+    [heroFullRaw, categories]
   );
 
   const ref = useRef<HTMLElement>(null);

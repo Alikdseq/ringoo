@@ -40,7 +40,6 @@ import {
 import { dedupeById } from '@/lib/dedupe-by-id';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { CATALOG_PRODUCT_CARD_GRID_CLASS } from '@/lib/theme/spacing';
-import { CATALOG_MAIN_SHORTCUTS, shortcutHref } from '@/lib/catalog/mainShortcuts';
 import {
   catalogLocationKey,
   rememberCatalogLocation,
@@ -748,36 +747,6 @@ function CatalogInner({
             </Button>
           </div>
         </header>
-
-        {!category && (
-          <section className="mb-6" aria-label="Быстрый каталог">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
-              {CATALOG_MAIN_SHORTCUTS.map(sc => {
-                const href = shortcutHref(sc, categories, categoryPageHref);
-                if (!href) {
-                  return (
-                    <span
-                      key={sc.id}
-                      className="rounded-xl border border-border bg-zinc-50 px-3 py-3 text-center text-sm font-medium text-foreground-muted"
-                      aria-busy="true"
-                    >
-                      <span className="line-clamp-2">{sc.label}</span>
-                    </span>
-                  );
-                }
-                return (
-                  <Link
-                    key={sc.id}
-                    href={href}
-                    className="rounded-xl border border-border bg-white px-3 py-3 text-center text-sm font-medium text-foreground shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
-                  >
-                    <span className="line-clamp-2">{sc.label}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          </section>
-        )}
 
         <div className="mb-6 w-full min-w-0 space-y-3">
           <CatalogSearchBar

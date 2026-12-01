@@ -41,7 +41,6 @@ function OfficialHeroCategoryButton({
   wide?: boolean;
 }) {
   const bgSrc = quickCatalogBackgroundForSlug(item.slug);
-  const ready = Boolean(item.href) && !item.pending;
 
   const shell = (
     <div
@@ -51,8 +50,7 @@ function OfficialHeroCategoryButton({
           ? 'min-h-[4.5rem] sm:min-h-[5rem]'
           : wide
             ? 'min-h-[4.5rem] sm:min-h-[5.5rem]'
-            : 'min-h-[8rem]',
-        !ready && 'opacity-70'
+            : 'min-h-[8rem]'
       )}
     >
       {bgSrc ? (
@@ -94,19 +92,6 @@ function OfficialHeroCategoryButton({
       </span>
     </div>
   );
-
-  if (!ready) {
-    return (
-      <div
-        className="block h-full w-full min-h-0 flex-1 cursor-wait"
-        aria-busy="true"
-        aria-disabled="true"
-        aria-label={`Загрузка категории «${item.label}»`}
-      >
-        {shell}
-      </div>
-    );
-  }
 
   return (
     <Link
