@@ -114,6 +114,7 @@ services:
       - static_volume:/app/staticfiles
       - media_volume:/app/media
       - logs_volume:/app/logs
+      - ./frontend/public:/ringoo_catalog_public:ro
     env_file: !override
       - path: ./.env.production
         required: false

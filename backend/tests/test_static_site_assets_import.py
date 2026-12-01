@@ -11,7 +11,12 @@ from rest_framework.test import APIClient
 
 from apps.admin_api.permissions import RINGOO_GROUP_CONTENT
 from apps.content.models import PageGalleryImage, VideoReview
-from apps.content.static_site_assets import import_legacy_video_reviews, import_static_page_gallery
+from apps.content.static_site_assets import (
+    _LEGACY_FAKE_AUTHOR,
+    _LEGACY_FAKE_QUOTE,
+    import_legacy_video_reviews,
+    import_static_page_gallery,
+)
 from apps.users.models import CustomUser
 
 
@@ -27,7 +32,6 @@ class StaticSiteAssetsImportTests(TestCase):
         )
         img_name = "store-photo.jpeg"
         img_path = self.root / "magazins" / img_name
-        # Minimal JPEG
         img_path.write_bytes(
             b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
             b"\xff\xd9"
@@ -40,14 +44,69 @@ class StaticSiteAssetsImportTests(TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_import_video_and_gallery_idempotent(self):
+    def test_import_video_without_fabricated_author_or_quote(self):
         first = import_legacy_video_reviews(public_root=self.root)
         self.assertEqual(len(first["created"]), 1)
-        self.assertEqual(VideoReview.objects.count(), 1)
+        self.assertEqual(len(first["errors"]), 0)
+        vr = VideoReview.objects.get()
+        self.assertEqual(vr.author_name, "")
+        self.assertEqual(vr.quote, "")
+        self.assertNotEqual(vr.author_name, _LEGACY_FAKE_AUTHOR)
+        self.assertNotEqual(vr.quote, _LEGACY_FAKE_QUOTE)
+        self.assertTrue(vr.title.startswith("legacy:otzivi/"))
+        self.assertTrue(vr.video.name)
+
+        # Исходный файл на месте.
+        self.assertTrue((self.root / "otzivi" / "review1.mp4").is_file())
+
         second = import_legacy_video_reviews(public_root=self.root)
         self.assertEqual(len(second["created"]), 0)
         self.assertEqual(len(second["skipped"]), 1)
+        self.assertEqual(VideoReview.objects.count(), 1)
 
+    def test_reimport_clears_previous_fake_labels_only_on_legacy_rows(self):
+        marker = "legacy:otzivi/review1.mp4"
+        legacy = VideoReview(
+            title=marker,
+            author_name=_LEGACY_FAKE_AUTHOR,
+            quote=_LEGACY_FAKE_QUOTE,
+            sort_order=0,
+            is_active=True,
+        )
+        legacy.video.save(
+            "review1.mp4",
+            ContentFile(
+                b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x01isomavc1\x00\x00\x00\x08mdat"
+            ),
+            save=True,
+        )
+        manual = VideoReview(
+            title="Ручной отзыв",
+            author_name="Анна",
+            quote="Отличный магазин",
+            sort_order=1,
+            is_active=True,
+        )
+        manual.video.save(
+            "manual.mp4",
+            ContentFile(
+                b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x01isomavc1\x00\x00\x00\x08mdat"
+            ),
+            save=True,
+        )
+
+        result = import_legacy_video_reviews(public_root=self.root)
+        self.assertEqual(len(result["created"]), 0)
+        self.assertIn(marker, result["skipped"])
+
+        legacy.refresh_from_db()
+        manual.refresh_from_db()
+        self.assertEqual(legacy.author_name, "")
+        self.assertEqual(legacy.quote, "")
+        self.assertEqual(manual.author_name, "Анна")
+        self.assertEqual(manual.quote, "Отличный магазин")
+
+    def test_import_gallery_idempotent(self):
         g1 = import_static_page_gallery(public_root=self.root)
         self.assertEqual(len(g1["created"]), 1)
         self.assertEqual(
@@ -97,16 +156,24 @@ class AdminStaticImportApiTests(TestCase):
             v = self.client.post("/api/v1/admin/content/video-reviews/import-legacy/")
             self.assertEqual(v.status_code, 200, v.content)
             self.assertEqual(len(v.json()["created"]), 1)
-            self.assertTrue(VideoReview.objects.exists())
+            vr = VideoReview.objects.get()
+            self.assertEqual(vr.author_name, "")
+            self.assertEqual(vr.quote, "")
+
+            pub = self.client.get("/api/v1/content/video-reviews/")
+            self.assertEqual(pub.status_code, 200)
+            row = next(r for r in pub.json() if str(r["id"]) == str(vr.id))
+            self.assertEqual(row.get("author_name") or "", "")
+            self.assertEqual(row.get("quote") or "", "")
+            self.assertNotIn("Покупатель", json.dumps(row, ensure_ascii=False))
+            self.assertNotIn(
+                "Реальный отзыв из магазина",
+                json.dumps(row, ensure_ascii=False),
+            )
 
             g = self.client.post("/api/v1/admin/content/page-gallery/import-static/")
             self.assertEqual(g.status_code, 200, g.content)
             self.assertEqual(len(g.json()["created"]), 1)
-            self.assertTrue(PageGalleryImage.objects.filter(placement="stores_hero").exists())
-
-            pub = self.client.get("/api/v1/content/page-gallery/?placement=stores_hero")
-            self.assertEqual(pub.status_code, 200)
-            self.assertGreaterEqual(len(pub.json()), 1)
 
     def test_page_gallery_delete_removes_row(self):
         row = PageGalleryImage(

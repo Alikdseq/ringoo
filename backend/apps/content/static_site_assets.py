@@ -17,9 +17,17 @@ def _public_root(explicit: Path | str | None = None) -> Path:
     return Path(getattr(settings, "RINGOO_PUBLIC_CATALOG_ROOT", settings.BASE_DIR.parent / "frontend" / "public"))
 
 
+# Ранее ошибочно проставленные шаблоны при импорте; не путать с ручными отзывами.
+_LEGACY_FAKE_AUTHOR = "Покупатель"
+_LEGACY_FAKE_QUOTE = "Реальный отзыв из магазина — смотрите видео."
+
+
 def import_legacy_video_reviews(*, public_root: Path | str | None = None) -> dict:
     """
     Копирует видео из frontend/public/otzivi в VideoReview (идемпотентно по title=legacy:...).
+
+    Не подставляет вымышленные имя автора и текст отзыва: для неизвестных метаданных
+    поля остаются пустыми; отображение на сайте не должно подменять их шаблонами.
     """
     root = _public_root(public_root)
     otzivi = root / "otzivi"
@@ -40,7 +48,18 @@ def import_legacy_video_reviews(*, public_root: Path | str | None = None) -> dic
         if path.suffix.lower() not in VideoReview.ALLOWED_VIDEO_EXTENSIONS:
             continue
         marker = f"legacy:otzivi/{path.name}"
-        if VideoReview.objects.filter(title=marker).exists():
+        existing = VideoReview.objects.filter(title=marker).first()
+        if existing is not None:
+            # Снимаем только известные фейковые подписи с legacy-записей; ручные не трогаем.
+            updates: list[str] = []
+            if existing.author_name == _LEGACY_FAKE_AUTHOR:
+                existing.author_name = ""
+                updates.append("author_name")
+            if existing.quote == _LEGACY_FAKE_QUOTE:
+                existing.quote = ""
+                updates.append("quote")
+            if updates:
+                existing.save(update_fields=[*updates, "updated_at"])
             skipped.append(marker)
             continue
         size = path.stat().st_size
@@ -53,9 +72,9 @@ def import_legacy_video_reviews(*, public_root: Path | str | None = None) -> dic
             data = path.read_bytes()
             vr = VideoReview(
                 title=marker,
-                author_name="Покупатель",
+                author_name="",
                 city="",
-                quote="Реальный отзыв из магазина — смотрите видео.",
+                quote="",
                 sort_order=0,
                 is_active=True,
             )

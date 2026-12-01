@@ -334,7 +334,12 @@ class VideoReview(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     title = models.CharField(max_length=255, blank=True, verbose_name="Заголовок")
-    author_name = models.CharField(max_length=120, verbose_name="Имя автора")
+    author_name = models.CharField(
+        max_length=120,
+        blank=True,
+        verbose_name="Имя автора",
+        help_text="Может быть пустым для импортированных видео без известного автора.",
+    )
     city = models.CharField(max_length=120, blank=True, verbose_name="Город")
     quote = models.CharField(max_length=500, blank=True, verbose_name="Короткий текст")
     video = models.FileField(upload_to=video_review_upload_to, verbose_name="Видеофайл")
