@@ -111,8 +111,9 @@ export function StaffDetailContent({ slug }: Props) {
   }
 
   const displayName = fixManagerDisplayName(manager);
-  const avg = Number(manager.average_rating ?? 0);
   const count = Number(manager.ratings_count ?? 0);
+  const hasRating = count > 0 && manager.average_rating != null;
+  const avg = hasRating ? Number(manager.average_rating) : 0;
   const storeSlug = manager.store?.slug;
 
   const seen = new Set<string>();
@@ -154,9 +155,15 @@ export function StaffDetailContent({ slug }: Props) {
               {manager.job_title?.trim() || 'Ведущий консультант'}
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-              <StarRating value={avg} />
-              <span className="font-semibold text-foreground">{avg.toFixed(1)}</span>
-              <span className="text-sm text-foreground-muted">({count} отзывов)</span>
+              {hasRating ? (
+                <>
+                  <StarRating value={avg} />
+                  <span className="font-semibold text-foreground">{avg.toFixed(1)}</span>
+                  <span className="text-sm text-foreground-muted">({count} отзывов)</span>
+                </>
+              ) : (
+                <span className="text-sm text-foreground-muted">Пока нет оценок</span>
+              )}
             </div>
             <p className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground-muted sm:justify-start">
               <MapPin className="size-4 shrink-0" />

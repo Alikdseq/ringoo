@@ -151,7 +151,8 @@ export const fetchProductDetailServer = cache(
   }
 );
 
-export async function fetchCategoriesServer(
+/** Дедуп категорий в одном RSC-запросе (layout + page). */
+export const fetchCategoriesServer = cache(async function fetchCategoriesServer(
   params: CategoryListParams = {}
 ): Promise<Category[]> {
   const base = getApiV1BaseUrl();
@@ -166,7 +167,7 @@ export async function fetchCategoriesServer(
     []
   );
   return unwrapCategoryList(data);
-}
+});
 
 export async function fetchBrandsServer(): Promise<string[]> {
   const base = getApiV1BaseUrl();

@@ -333,6 +333,9 @@ export async function getAdminVideoReviews(
   return data;
 }
 
+/** Timeout только для multipart upload видео (глобальный apiClient = 10s слишком мал). */
+const VIDEO_REVIEW_UPLOAD_TIMEOUT_MS = 120_000;
+
 export async function createAdminVideoReview(
   formData: FormData
 ): Promise<AdminVideoReviewListItem> {
@@ -340,7 +343,7 @@ export async function createAdminVideoReview(
     '/admin/content/video-reviews/create/',
     formData,
     // Сбрасываем default application/json; boundary выставит runtime для FormData.
-    { headers: { 'Content-Type': false } }
+    { headers: { 'Content-Type': false }, timeout: VIDEO_REVIEW_UPLOAD_TIMEOUT_MS }
   );
   return data;
 }
@@ -352,9 +355,72 @@ export async function updateAdminVideoReview(
   const { data } = await apiClient.patch<AdminVideoReviewListItem>(
     `/admin/content/video-reviews/${id}/`,
     formData,
-    { headers: { 'Content-Type': false } }
+    { headers: { 'Content-Type': false }, timeout: VIDEO_REVIEW_UPLOAD_TIMEOUT_MS }
   );
   return data;
+}
+
+/** Понятное сообщение об ошибке загрузки видеоотзыва (без stack trace). */
+export function getVideoReviewUploadErrorMessage(error: unknown): string {
+  if (!error || typeof error !== 'object') {
+    return 'Не удалось загрузить видеоотзыв. Попробуйте ещё раз.';
+  }
+  const err = error as {
+    code?: string;
+    message?: string;
+    response?: { status?: number; data?: unknown };
+  };
+  const status = err.response?.status;
+  const data = err.response?.data;
+
+  if (err.code === 'ECONNABORTED' || /timeout/i.test(String(err.message ?? ''))) {
+    return 'Превышено время ожидания загрузки. Проверьте соединение и размер файла (до 10 МБ).';
+  }
+  if (!err.response) {
+    return 'Сетевая ошибка при загрузке. Проверьте соединение и повторите попытку.';
+  }
+  if (status === 401) {
+    return 'Сессия истекла. Войдите в административную панель снова.';
+  }
+  if (status === 403) {
+    return 'Недостаточно прав для загрузки видеоотзывов.';
+  }
+  if (status === 413) {
+    return 'Файл слишком большой. Максимальный размер видео — 10 МБ.';
+  }
+
+  const collectMessages = (payload: unknown): string[] => {
+    if (!payload) return [];
+    if (typeof payload === 'string') return [payload];
+    if (typeof payload !== 'object') return [];
+    const obj = payload as Record<string, unknown>;
+    if (typeof obj.detail === 'string') return [obj.detail];
+    const out: string[] = [];
+    for (const [key, val] of Object.entries(obj)) {
+      if (Array.isArray(val)) {
+        out.push(...val.map(v => `${key}: ${String(v)}`));
+      } else if (typeof val === 'string') {
+        out.push(key === 'detail' ? val : `${key}: ${val}`);
+      }
+    }
+    return out;
+  };
+
+  const messages = collectMessages(data);
+  const joined = messages.join(' ').toLowerCase();
+  if (/размер|size|не должен превышать|too large|upload.*memory/i.test(joined)) {
+    return messages[0] || 'Файл слишком большой. Максимальный размер видео — 10 МБ.';
+  }
+  if (/формат|расширен|\.mp4|\.webm|\.mov|допустим/i.test(joined)) {
+    return messages[0] || 'Неподдерживаемый формат. Допустимы: .mp4, .webm, .mov.';
+  }
+  if (messages.length) {
+    return messages.slice(0, 3).join(' ');
+  }
+  if (status && status >= 500) {
+    return 'Внутренняя ошибка сервера при загрузке. Попробуйте позже.';
+  }
+  return 'Не удалось загрузить видеоотзыв. Проверьте файл и повторите попытку.';
 }
 
 export async function deleteAdminVideoReview(id: string): Promise<void> {

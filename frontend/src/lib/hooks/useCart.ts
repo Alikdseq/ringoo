@@ -17,6 +17,9 @@ export function useCart(
   return useQuery({
     queryKey: CART_QUERY_KEY,
     queryFn: getCart,
+    // Персональные данные: не наследовать публичный staleTime / no-focus-refetch.
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     ...options,
   });
 }

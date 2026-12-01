@@ -16,6 +16,7 @@ import {
   updateAdminVideoReview,
   deleteAdminVideoReview,
   importAdminLegacyVideoReviews,
+  getVideoReviewUploadErrorMessage,
   createAdminArticle,
   updateAdminArticle,
   getAdminArticle,
@@ -1078,7 +1079,11 @@ function VideoReviewsTab() {
       setShowForm(false);
       void refetch();
     },
-    onError: () => setFormError('Не удалось загрузить видеоотзыв. Проверьте формат и размер файла.'),
+    onError: error => {
+      // Диагностика в консоль для поддержки; пользователю — понятный текст.
+      console.error('[admin video-review upload]', error);
+      setFormError(getVideoReviewUploadErrorMessage(error));
+    },
   });
 
   const importMutation = useMutation({
@@ -1115,12 +1120,23 @@ function VideoReviewsTab() {
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (createMutation.isPending) return;
     if (!form.author_name.trim()) {
       setFormError('Укажите имя автора.');
       return;
     }
     if (!videoFile) {
       setFormError('Выберите видеофайл (.mp4, .webm, .mov, до 10 МБ).');
+      return;
+    }
+    const maxBytes = 10 * 1024 * 1024;
+    if (videoFile.size > maxBytes) {
+      setFormError('Файл слишком большой. Максимальный размер видео — 10 МБ.');
+      return;
+    }
+    const lower = videoFile.name.toLowerCase();
+    if (!lower.endsWith('.mp4') && !lower.endsWith('.webm') && !lower.endsWith('.mov')) {
+      setFormError('Неподдерживаемый формат. Допустимы: .mp4, .webm, .mov.');
       return;
     }
     const fd = new FormData();

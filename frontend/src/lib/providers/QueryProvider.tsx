@@ -6,8 +6,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 30_000,
-      refetchOnWindowFocus: true,
+      // Публичные списки. Корзина/заказы/auth переопределяют локально (staleTime: 0 + focus refetch).
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
       retry: 1,
     },
     mutations: {

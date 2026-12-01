@@ -163,8 +163,11 @@ MIDDLEWARE += [
 # Политика конфиденциальности (версия для ConsentRecord)
 POLICY_VERSION = (os.getenv("POLICY_VERSION", "2026-11-03") or "2026-11-03").strip()
 
-# Лимиты загрузки (защита от oversized body)
-DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.getenv("DATA_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024)))
+# Лимиты загрузки (защита от oversized body).
+# DATA_UPLOAD_MAX_MEMORY_SIZE — весь request body (с multipart overhead), не лимит файла.
+# Лимит видеофайла VideoReview.MAX_VIDEO_BYTES = 10 МБ → body выше с запасом.
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.getenv("DATA_UPLOAD_MAX_MEMORY_SIZE", str(15 * 1024 * 1024)))
+# Порог «в память / во временный файл»; не максимальный размер загрузки.
 FILE_UPLOAD_MAX_MEMORY_SIZE = int(os.getenv("FILE_UPLOAD_MAX_MEMORY_SIZE", str(5 * 1024 * 1024)))
 
 ROOT_URLCONF = "config.urls"

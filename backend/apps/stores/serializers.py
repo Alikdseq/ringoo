@@ -87,7 +87,7 @@ class ManagerBriefSerializer(serializers.ModelSerializer):
     """Краткая карточка менеджера на странице магазина."""
 
     photo = serializers.SerializerMethodField()
-    average_rating = serializers.FloatField(read_only=True, default=0.0)
+    average_rating = serializers.FloatField(read_only=True, allow_null=True, required=False)
     ratings_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
@@ -157,7 +157,7 @@ class ManagerSerializer(serializers.ModelSerializer):
     """Менеджер с магазином и рейтингом (для «О нас» и формы оценки)."""
 
     store = ManagerStoreSerializer(read_only=True)
-    average_rating = serializers.FloatField(read_only=True)
+    average_rating = serializers.FloatField(read_only=True, allow_null=True, required=False)
     ratings_count = serializers.IntegerField(read_only=True)
     photo = serializers.SerializerMethodField()
 
@@ -183,7 +183,7 @@ class ManagerDetailSerializer(serializers.ModelSerializer):
     """Публичная страница менеджера по slug."""
 
     store = ManagerStoreSerializer(read_only=True)
-    average_rating = serializers.FloatField(read_only=True)
+    average_rating = serializers.FloatField(read_only=True, allow_null=True, required=False)
     ratings_count = serializers.IntegerField(read_only=True)
     photo = serializers.SerializerMethodField()
     photo_2 = serializers.SerializerMethodField()

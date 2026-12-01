@@ -2,8 +2,7 @@
 API магазинов и остатков (задача 1.3.4).
 """
 
-from django.db.models import Avg, Count, Exists, F, OuterRef, Prefetch, Value
-from django.db.models.functions import Coalesce
+from django.db.models import Avg, Count, Exists, F, OuterRef, Prefetch
 from django.shortcuts import get_object_or_404
 
 from rest_framework.generics import ListAPIView, RetrieveAPIView
@@ -27,8 +26,9 @@ from .serializers import (
 
 
 def _manager_queryset_with_ratings():
+    # average_rating = None при отсутствии оценок (не подставляем фиктивные 0.0).
     return Manager.objects.filter(is_active=True).select_related("store").annotate(
-        average_rating=Coalesce(Avg("ratings__rating"), Value(0.0)),
+        average_rating=Avg("ratings__rating"),
         ratings_count=Count("ratings"),
     )
 

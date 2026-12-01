@@ -16,9 +16,7 @@ import {
   type ManagerManifestPhotos,
 } from '@/lib/staff/manager-photo';
 import { getMediaUrl } from '@/lib/image-url';
-import { getOrders, getRatingsSummary } from '@/lib/api/services/orders.service';
-import { useAuth } from '@/lib/hooks/useAuth';
-import type { Order } from '@/types/api';
+import { getRatingsSummary } from '@/lib/api/services/orders.service';
 import type { Store } from '@/types';
 import { isPublicStoreMapCandidate } from '@/lib/stores/publicStoreMap';
 import { Button } from '@/components/ui/Button';
@@ -114,59 +112,13 @@ function useAutoScrollRail(
   }, [enabled, ms, ref]);
 }
 
-function ordersEligibleForStore(orders: Order[], storeId: string) {
-  return orders.filter(
-    o =>
-      o.store != null &&
-      String(o.store) === String(storeId) &&
-      o.status !== 'cancelled' &&
-      o.closure_result !== 'cancelled'
-  );
-}
-
-function ManagerCard({
-  manager,
-  orders,
-  isAuthenticated,
-  ordersLoading,
-}: {
-  manager: Manager;
-  orders: Order[];
-  isAuthenticated: boolean;
-  ordersLoading: boolean;
-}) {
+function ManagerCard({ manager }: { manager: Manager }) {
   const displayName = fixManagerDisplayName(manager);
   const photoUrl = getManagerPhotoUrl(manager);
-  const avg = Number(manager.average_rating ?? 0);
   const count = Number(manager.ratings_count ?? 0);
-  const isExpert = avg >= 4.9 && count >= 50;
-  const storeId = manager.store?.id ?? '';
-  const fromStore = useMemo(
-    () => (storeId ? ordersEligibleForStore(orders, storeId) : []),
-    [orders, storeId]
-  );
-  const canRate = fromStore.some(o => !o.has_rating);
-  const orderForRate = fromStore.find(o => !o.has_rating);
-  const reviewHref = !isAuthenticated
-    ? `/login?next=${encodeURIComponent(
-        `/order-rate?store_id=${encodeURIComponent(storeId)}&manager_id=${encodeURIComponent(manager.id)}`
-      )}`
-    : canRate && orderForRate
-      ? `/order-rate?order_id=${encodeURIComponent(orderForRate.id)}&manager_id=${encodeURIComponent(manager.id)}&store_id=${encodeURIComponent(storeId)}`
-      : `/order-rate?store_id=${encodeURIComponent(storeId)}&manager_id=${encodeURIComponent(manager.id)}`;
-
-  let reviewTitle: string | undefined;
-  if (!isAuthenticated) {
-    reviewTitle =
-      'Войдите в аккаунт, с которого оформляли заказ в этом магазине — тогда сможете оставить отзыв.';
-  } else if (ordersLoading) {
-    reviewTitle = 'Проверяем ваши заказы…';
-  } else if (fromStore.length === 0) {
-    reviewTitle =
-      'Откроется форма: если подходящих заказов нет, отправка будет недоступна.';
-  } else if (!canRate) {
-    reviewTitle = 'Заказы в этом магазине уже оценены — форма покажет подробности.';
-  }
+  const hasRating = count > 0 && manager.average_rating != null;
+  const avg = hasRating ? Number(manager.average_rating) : 0;
+  const isExpert = hasRating && avg >= 4.9 && count >= 50;
 
   return (
     <Card className="relative overflow-hidden rounded-3xl border border-border bg-white p-5 transition-transform duration-200 hover:scale-[1.02]">
@@ -210,11 +162,17 @@ function ManagerCard({
           </p>
 
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <StarRating value={avg} />
-            <span className="font-semibold text-foreground">{avg.toFixed(1)}</span>
-            <span className="text-foreground-muted">
-              ({count} {formatCountRu(count, 'отзыв', 'отзыва', 'отзывов')})
-            </span>
+            {hasRating ? (
+              <>
+                <StarRating value={avg} />
+                <span className="font-semibold text-foreground">{avg.toFixed(1)}</span>
+                <span className="text-foreground-muted">
+                  ({count} {formatCountRu(count, 'отзыв', 'отзыва', 'отзывов')})
+                </span>
+              </>
+            ) : (
+              <span className="text-foreground-muted">Пока нет оценок</span>
+            )}
           </div>
           <p className="mt-2 flex items-center gap-2 text-sm text-foreground-muted">
             <MapPin className="h-4 w-4 shrink-0" />
@@ -232,12 +190,9 @@ function ManagerCard({
             <Link href={staffProfilePath(manager.slug)}>Профиль консультанта</Link>
           </Button>
         ) : null}
-        <Button asChild className="w-full" title={reviewTitle}>
-          <Link href={reviewHref}>
-            <Star className="mr-2 h-4 w-4" />
-            Оставить отзыв
-          </Link>
-        </Button>
+        <p className="text-center text-xs text-foreground-muted">
+          Оценить менеджера можно в личном кабинете после завершения заказа.
+        </p>
       </div>
     </Card>
   );
@@ -289,17 +244,10 @@ export function AboutContent() {
       .catch(() => {});
   }, []);
 
-  const { isAuthenticated } = useAuth();
-  const { data: ordersData, isLoading: ordersLoading } = useQuery({
-    queryKey: ['orders', 'about-rate'],
-    queryFn: () => getOrders({ page_size: 100 }),
-    enabled: isAuthenticated,
-  });
-  const orders = ordersData?.results ?? [];
-
   const { data: managers = [], isLoading: managersLoading } = useQuery({
     queryKey: ['managers'],
     queryFn: getManagers,
+    staleTime: 5 * 60 * 1000,
   });
 
   const { data: summary, isLoading: summaryLoading } = useQuery({
@@ -365,8 +313,8 @@ export function AboutContent() {
     }
   }, [filterCity, storesForFilter, filterStoreId]);
 
-  const avg = summary?.average ?? 0;
   const count = summary?.count ?? 0;
+  const avg = count > 0 ? (summary?.average ?? 0) : 0;
   const recent = summary?.recent ?? [];
   const dist = useMemo(() => buildDistribution(recent.map(r => r.rating)), [recent]);
 
@@ -573,13 +521,7 @@ export function AboutContent() {
                   {/* Desktop grid — все менеджеры по фильтру */}
                   <div className="hidden gap-5 lg:grid lg:grid-cols-3 xl:grid-cols-4">
                     {filteredManagers.map(m => (
-                      <ManagerCard
-                        key={m.id}
-                        manager={m}
-                        orders={orders}
-                        isAuthenticated={isAuthenticated}
-                        ordersLoading={ordersLoading}
-                      />
+                      <ManagerCard key={m.id} manager={m} />
                     ))}
                   </div>
 
@@ -590,12 +532,7 @@ export function AboutContent() {
                   >
                     {filteredManagers.map(m => (
                       <div key={m.id} className="w-[340px] shrink-0 snap-start">
-                        <ManagerCard
-                          manager={m}
-                          orders={orders}
-                          isAuthenticated={isAuthenticated}
-                          ordersLoading={ordersLoading}
-                        />
+                        <ManagerCard manager={m} />
                       </div>
                     ))}
                   </div>
@@ -633,32 +570,30 @@ export function AboutContent() {
             ) : (
               <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:items-center">
                 <div className="text-center lg:text-left">
-                  <div className="text-[64px] font-semibold leading-none tracking-tight text-foreground sm:text-[84px]">
-                    {avg.toFixed(1)}
-                  </div>
-                  <div className="mt-3 flex justify-center lg:justify-start">
-                    <StarRating value={avg} />
-                  </div>
-                  <p className="mt-3 text-sm text-foreground-muted">
-                    {count.toLocaleString('ru-RU')}{' '}
-                    {formatCountRu(count, 'отзыв', 'отзыва', 'отзывов')}
-                  </p>
+                  {count > 0 ? (
+                    <>
+                      <div className="text-[64px] font-semibold leading-none tracking-tight text-foreground sm:text-[84px]">
+                        {avg.toFixed(1)}
+                      </div>
+                      <div className="mt-3 flex justify-center lg:justify-start">
+                        <StarRating value={avg} />
+                      </div>
+                      <p className="mt-3 text-sm text-foreground-muted">
+                        {count.toLocaleString('ru-RU')}{' '}
+                        {formatCountRu(count, 'отзыв', 'отзыва', 'отзывов')}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-lg font-medium text-foreground-muted">Пока нет оценок</p>
+                  )}
                   <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center lg:justify-start">
                     <Button asChild variant="secondary">
-                      <Link
-                        href={
-                          isAuthenticated
-                            ? '/order-rate'
-                            : `/login?next=${encodeURIComponent('/order-rate')}`
-                        }
-                      >
-                        Оставить отзыв о менеджере
-                      </Link>
-                    </Button>
-                    <Button asChild variant="secondary">
-                      <Link href="/profile">Все отзывы</Link>
+                      <Link href="/profile">Оценить в личном кабинете</Link>
                     </Button>
                   </div>
+                  <p className="mt-3 text-xs text-foreground-muted">
+                    Оставить отзыв можно только по завершённому заказу в разделе «Мои заказы».
+                  </p>
                 </div>
 
                 <div className="space-y-3">

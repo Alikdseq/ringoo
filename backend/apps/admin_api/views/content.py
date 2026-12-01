@@ -307,7 +307,19 @@ class VideoReviewAdminSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         instance = VideoReview(**validated_data)
         self._full_clean_or_raise(instance)
-        instance.save()
+        try:
+            instance.save()
+        except Exception:
+            # Не оставляем файл в MEDIA без записи в БД.
+            for field_name in ("video", "poster"):
+                field = getattr(instance, field_name, None)
+                if not field:
+                    continue
+                try:
+                    field.delete(save=False)
+                except Exception:
+                    pass
+            raise
         return instance
 
     def update(self, instance, validated_data):

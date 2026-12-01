@@ -57,13 +57,17 @@ const HOME_PRODUCT_FILTERS = {
 };
 
 export default async function Home() {
-  const [samsungPage, iphonePage, allPage] = await Promise.all([
+  // Два целевых запроса; общий fallback — только если одна из категорий пуста.
+  const [samsungPage, iphonePage] = await Promise.all([
     fetchProductsServer({ ...HOME_PRODUCT_FILTERS, category: 'samsung' }),
     fetchProductsServer({ ...HOME_PRODUCT_FILTERS, category: 'iphone' }),
-    fetchProductsServer(HOME_PRODUCT_FILTERS),
   ]);
-  const androidPage = samsungPage.results.length > 0 ? samsungPage : allPage;
-  const applePage = iphonePage.results.length > 0 ? iphonePage : allPage;
+  const needFallback =
+    samsungPage.results.length === 0 || iphonePage.results.length === 0;
+  const allPage = needFallback ? await fetchProductsServer(HOME_PRODUCT_FILTERS) : null;
+  const androidPage =
+    samsungPage.results.length > 0 ? samsungPage : (allPage ?? samsungPage);
+  const applePage = iphonePage.results.length > 0 ? iphonePage : (allPage ?? iphonePage);
 
   return (
     <>

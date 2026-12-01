@@ -31,6 +31,8 @@ export default function OrdersPage() {
     queryKey: ['orders'],
     queryFn: () => getOrders(),
     enabled: isAuthenticated,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   useEffect(() => {

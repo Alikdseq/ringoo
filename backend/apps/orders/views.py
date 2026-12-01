@@ -719,13 +719,12 @@ class OrderCancelView(APIView):
 
 class OrderRateView(APIView):
     """
-    POST /api/v1/orders/rate/ — отправить оценку менеджера по заказу (ТЗ EPIC 2).
-    Авторизованный: свой order_id.
-    Гость: guest_token (+ order_number); phone+number недостаточно (SEC-006).
-    Один заказ — одна оценка. Заказ не должен быть отменён.
+    POST /api/v1/orders/rate/ — оценка менеджера по завершённому заказу из ЛК.
+    Только авторизованный владелец заказа. Один заказ — одна оценка.
+    Заказ должен быть is_fulfilled() (closed + completed).
     """
 
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     throttle_classes = [OrderRateAnonThrottle]
 
     def post(self, request):
@@ -734,87 +733,106 @@ class OrderRateView(APIView):
             return Response(ser.errors, status=status.HTTP_400_BAD_REQUEST)
         data = ser.validated_data
         order_id = data.get("order_id")
-        order_number = (data.get("order_number") or "").strip()
-        phone = (data.get("phone") or "").strip()
         rating = data["rating"]
         comment = (data.get("comment") or "").strip() or None
 
-        order = None
-        if order_id and request.user.is_authenticated:
-            order = Order.objects.filter(
-                pk=order_id,
-                user=request.user,
-            ).first()
-        if order is None and order_number:
-            from .guest_access import guest_may_access_order
-
-            candidate = Order.objects.filter(order_number=order_number, user__isnull=True).first()
-            if candidate and guest_may_access_order(request, candidate, phone=phone, order_number=order_number):
-                order = candidate
-
-        if not order:
+        if not order_id:
             return Response(
-                {"detail": "Заказ не найден или нет прав для оценки."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        if order.is_cancelled():
-            return Response(
-                {"detail": "Нельзя оценить отменённый заказ."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if hasattr(order, "manager_rating") and order.manager_rating:
-            return Response(
-                {"detail": "Оценка по этому заказу уже отправлена."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not order.store_id:
-            return Response(
-                {
-                    "detail": (
-                        "У вас пока нет заказов, по которым можно оставить отзыв о менеджере."
-                    )
-                },
+                {"detail": "Укажите заказ (order_id) для оценки."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         from apps.stores.models import Manager
+        from django.db import IntegrityError
 
-        store_managers = list(
-            Manager.objects.filter(store_id=order.store_id, is_active=True).order_by("order", "name")
-        )
-        if not store_managers:
-            return Response(
-                {
-                    "detail": (
-                        "У вас пока нет заказов, по которым можно оставить отзыв о менеджере."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .filter(pk=order_id, user=request.user)
+                .first()
             )
-
-        manager_id = data.get("manager_id")
-        manager = None
-        if len(store_managers) == 1:
-            manager = store_managers[0]
-        elif manager_id:
-            manager = next((m for m in store_managers if str(m.pk) == str(manager_id)), None)
-            if manager is None:
+            if not order:
                 return Response(
-                    {"detail": "Менеджер не связан с магазином этого заказа."},
+                    {"detail": "Заказ не найден или нет прав для оценки."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if order.is_cancelled():
+                return Response(
+                    {"detail": "Нельзя оценить отменённый заказ."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-        else:
-            return Response(
-                {"detail": "Укажите менеджера магазина этого заказа (manager_id)."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            if not order.is_fulfilled():
+                return Response(
+                    {
+                        "detail": (
+                            "Оценить можно только завершённый заказ "
+                            "(получен / закрыт с результатом completed)."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if ManagerRating.objects.filter(order=order).exists():
+                return Response(
+                    {"detail": "Оценка по этому заказу уже отправлена."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not order.store_id:
+                return Response(
+                    {
+                        "detail": (
+                            "У заказа нет магазина — нельзя определить менеджера для оценки."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        manager_rating = ManagerRating.objects.create(
-            order=order,
-            manager=manager,
-            rating=rating,
-            comment=comment,
-        )
+            store_managers = list(
+                Manager.objects.filter(store_id=order.store_id, is_active=True).order_by(
+                    "order", "name"
+                )
+            )
+            if not store_managers:
+                return Response(
+                    {
+                        "detail": (
+                            "Для магазина этого заказа нет активных менеджеров. "
+                            "Оценка недоступна."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            manager_id = data.get("manager_id")
+            manager = None
+            if manager_id:
+                manager = next(
+                    (m for m in store_managers if str(m.pk) == str(manager_id)), None
+                )
+                if manager is None:
+                    return Response(
+                        {"detail": "Менеджер не связан с магазином этого заказа."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            elif len(store_managers) == 1:
+                manager = store_managers[0]
+            else:
+                return Response(
+                    {"detail": "Укажите менеджера магазина этого заказа (manager_id)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                manager_rating = ManagerRating.objects.create(
+                    order=order,
+                    manager=manager,
+                    rating=rating,
+                    comment=comment,
+                )
+            except IntegrityError:
+                return Response(
+                    {"detail": "Оценка по этому заказу уже отправлена."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         to_email = getattr(
             django_settings,

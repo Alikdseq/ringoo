@@ -20,7 +20,7 @@ export interface Manager {
   job_title?: string;
   photo?: string | null;
   store: ManagerStore;
-  average_rating: number;
+  average_rating: number | null;
   ratings_count: number;
 }
 
@@ -51,7 +51,7 @@ export interface StoreManagerBrief {
   slug: string;
   job_title?: string;
   photo?: string | null;
-  average_rating: number;
+  average_rating: number | null;
   ratings_count: number;
 }
 

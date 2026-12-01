@@ -102,6 +102,8 @@ export function ProfileContent() {
     queryKey: ['orders'],
     queryFn: () => getOrders(),
     enabled: isAuthenticated,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const { data: staffAccess } = useQuery({
@@ -150,9 +152,12 @@ export function ProfileContent() {
 
   const orders = ordersData?.results ?? [];
   const lastOrder: Order | undefined = orders[0];
+  const isFulfilledOrder = (o: Order) =>
+    o.status === 'closed' && o.closure_result === 'completed';
   const ordersToRate = orders.filter(
-    o => !o.has_rating && o.status !== 'cancelled' && o.closure_result !== 'cancelled'
+    o => isFulfilledOrder(o) && !o.has_rating && Boolean(o.store)
   );
+  const ordersAlreadyRated = orders.filter(o => isFulfilledOrder(o) && o.has_rating);
 
   const defaultAddress = useMemo(() => {
     const def = addresses.find(a => a.is_default);
@@ -431,30 +436,56 @@ export function ProfileContent() {
               </Link>
             </div>
           )}
-          {ordersToRate.length > 0 && (
+          {(ordersToRate.length > 0 || ordersAlreadyRated.length > 0) && (
             <div className="mt-4 border-t border-border pt-4">
-              <p className="mb-2 text-sm text-foreground-muted">Заказы без оценки:</p>
-              <ul className="space-y-2">
-                {ordersToRate.map(order => (
-                  <li
-                    key={order.id}
-                    className="flex flex-col gap-2 rounded-xl bg-zinc-50 px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="text-sm text-foreground">
-                      <span className="font-medium">Заказ {order.order_number}</span>
-                      <span className="text-foreground-muted">
-                        {' '}
-                        · {formatRuDateShort(order.created_at)}
-                      </span>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button asChild size="sm" variant="outline">
-                        <Link href={`/order-rate?order_id=${order.id}`}>Оценить заказ</Link>
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              {ordersToRate.length > 0 ? (
+                <>
+                  <p className="mb-2 text-sm text-foreground-muted">
+                    Завершённые заказы без оценки:
+                  </p>
+                  <ul className="space-y-2">
+                    {ordersToRate.map(order => (
+                      <li
+                        key={order.id}
+                        className="flex flex-col gap-2 rounded-xl bg-zinc-50 px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="text-sm text-foreground">
+                          <span className="font-medium">Заказ {order.order_number}</span>
+                          <span className="text-foreground-muted">
+                            {' '}
+                            · {formatRuDateShort(order.created_at)}
+                          </span>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button asChild size="sm" variant="outline">
+                            <Link href={`/order-rate?order_id=${order.id}`}>Оценить заказ</Link>
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+              {ordersAlreadyRated.length > 0 ? (
+                <div className={ordersToRate.length > 0 ? 'mt-4' : undefined}>
+                  <p className="mb-2 text-sm text-foreground-muted">Уже оценены:</p>
+                  <ul className="space-y-2">
+                    {ordersAlreadyRated.slice(0, 5).map(order => (
+                      <li
+                        key={order.id}
+                        className="flex flex-col gap-2 rounded-xl bg-zinc-50 px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="text-sm text-foreground">
+                          <span className="font-medium">Заказ {order.order_number}</span>
+                        </div>
+                        <span className="text-xs font-medium text-foreground-muted">
+                          Вы уже оставили отзыв
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </div>
           )}
         </Card>

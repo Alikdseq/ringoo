@@ -75,6 +75,8 @@ export function useAuth() {
     queryFn: authMeQueryFn,
     enabled: hasToken,
     retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const logout = async () => {

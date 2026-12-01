@@ -23,9 +23,14 @@ function getRatingErrorMessage(error: unknown): string {
   return 'Не удалось отправить оценку.';
 }
 
+/** Завершённый заказ: closed + completed (как Order.is_fulfilled на backend). */
+function isFulfilledOrder(order: Order): boolean {
+  return order.status === 'closed' && order.closure_result === 'completed';
+}
+
 function isRateableOrder(order: Order): boolean {
   if (!order.store) return false;
-  if (order.status === 'cancelled' || order.closure_result === 'cancelled') return false;
+  if (!isFulfilledOrder(order)) return false;
   if (order.has_rating) return false;
   return true;
 }
@@ -33,12 +38,10 @@ function isRateableOrder(order: Order): boolean {
 function OrderRateContent() {
   const searchParams = useSearchParams();
   const orderIdFromUrl = searchParams.get('order_id') ?? '';
-  const managerIdFromUrl = searchParams.get('manager_id') ?? '';
-  const storeIdFromUrl = searchParams.get('store_id') ?? '';
 
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const [selectedOrderId, setSelectedOrderId] = useState(orderIdFromUrl);
-  const [managerId, setManagerId] = useState(managerIdFromUrl);
+  const [managerId, setManagerId] = useState('');
   const [rating, setRating] = useState<number>(0);
   const [comment, setComment] = useState('');
   const [success, setSuccess] = useState(false);
@@ -49,9 +52,11 @@ function OrderRateContent() {
     isError: ordersError,
     refetch: refetchOrders,
   } = useQuery({
-    queryKey: ['orders', 'rateable'],
+    queryKey: ['orders', 'rateable-fulfilled'],
     queryFn: () => getOrders({ page_size: 100 }),
     enabled: isAuthenticated,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const {
@@ -63,21 +68,13 @@ function OrderRateContent() {
     queryKey: ['managers'],
     queryFn: getManagers,
     enabled: isAuthenticated,
+    staleTime: 5 * 60 * 1000,
   });
-
-  const lockedManager = useMemo(() => {
-    if (!managerIdFromUrl) return null;
-    return managers.find(m => String(m.id) === String(managerIdFromUrl)) ?? null;
-  }, [managers, managerIdFromUrl]);
 
   const rateableOrders = useMemo(() => {
     const list = ordersData?.results ?? [];
-    return list.filter(isRateableOrder).filter(o => {
-      if (storeIdFromUrl) return String(o.store) === String(storeIdFromUrl);
-      if (lockedManager?.store?.id) return String(o.store) === String(lockedManager.store.id);
-      return true;
-    });
-  }, [ordersData?.results, storeIdFromUrl, lockedManager?.store?.id]);
+    return list.filter(isRateableOrder);
+  }, [ordersData?.results]);
 
   useEffect(() => {
     if (!selectedOrderId && rateableOrders.length === 1) {
@@ -103,33 +100,15 @@ function OrderRateContent() {
     return managers.filter(m => String(m.store.id) === storeId);
   }, [managers, selectedOrder?.store]);
 
-  const managerLockedToCard =
-    Boolean(managerIdFromUrl) &&
-    storeManagers.some(m => String(m.id) === String(managerIdFromUrl));
-
   useEffect(() => {
-    if (managerLockedToCard) {
-      setManagerId(managerIdFromUrl);
-      return;
-    }
     if (storeManagers.length === 1) {
       setManagerId(storeManagers[0]!.id);
-      return;
-    }
-    if (managerIdFromUrl && storeManagers.some(m => m.id === managerIdFromUrl)) {
-      setManagerId(managerIdFromUrl);
       return;
     }
     if (managerId && !storeManagers.some(m => m.id === managerId)) {
       setManagerId('');
     }
-  }, [storeManagers, managerIdFromUrl, managerId, managerLockedToCard]);
-
-  const selectedManagerName = useMemo(() => {
-    if (lockedManager) return lockedManager.name;
-    const fromStore = storeManagers.find(m => String(m.id) === String(managerId));
-    return fromStore?.name ?? '';
-  }, [lockedManager, storeManagers, managerId]);
+  }, [storeManagers, managerId]);
 
   const mutation = useMutation({
     mutationFn: submitOrderRating,
@@ -160,10 +139,10 @@ function OrderRateContent() {
       <div className="mx-auto w-full max-w-xl px-4 py-10 sm:px-6 lg:px-8">
         <Card className="space-y-4 p-8 text-center">
           <p className="text-lg font-medium text-foreground">
-            Чтобы оставить отзыв о менеджере, войдите в аккаунт, с которого оформляли заказ.
+            Оценка менеджера доступна только из личного кабинета после завершения заказа.
           </p>
           <Button asChild>
-            <Link href={`/login?next=${encodeURIComponent('/order-rate')}`}>Войти</Link>
+            <Link href={`/login?next=${encodeURIComponent('/profile')}`}>Войти</Link>
           </Button>
         </Card>
       </div>
@@ -177,10 +156,10 @@ function OrderRateContent() {
           <p className="mb-4 text-lg font-medium text-foreground">Спасибо! Ваша оценка учтена.</p>
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-center">
             <Button asChild>
-              <Link href="/about">На страницу «О нас»</Link>
+              <Link href="/profile">В личный кабинет</Link>
             </Button>
             <Button asChild variant="outline">
-              <Link href="/">На главную</Link>
+              <Link href="/about">На страницу «О нас»</Link>
             </Button>
           </div>
         </Card>
@@ -193,7 +172,6 @@ function OrderRateContent() {
     Boolean(selectedOrder) &&
     !managersLoading &&
     storeManagers.length > 1 &&
-    !managerLockedToCard &&
     !managerId;
   const canSubmit =
     Boolean(selectedOrderId) &&
@@ -213,8 +191,8 @@ function OrderRateContent() {
           Главная
         </Link>
         <span aria-hidden>/</span>
-        <Link href="/about" className="hover:text-foreground">
-          О нас
+        <Link href="/profile" className="hover:text-foreground">
+          Личный кабинет
         </Link>
         <span aria-hidden>/</span>
         <span className="text-foreground">Оценка менеджера</span>
@@ -222,22 +200,12 @@ function OrderRateContent() {
 
       <h1 className="mb-2 text-2xl font-semibold text-foreground">Оцените работу менеджера</h1>
       <p className="mb-6 text-sm text-foreground-muted">
-        Выберите заказ. Менеджер привязан к магазину заказа
-        {lockedManager ? ' и уже выбран по карточке, с которой вы перешли.' : '.'} Повторная оценка
-        одного заказа недоступна.
+        Доступны только ваши завершённые заказы без оценки. Менеджер выбирается из сотрудников
+        магазина заказа.
       </p>
 
       <form onSubmit={handleSubmit}>
         <Card className="space-y-4 p-6">
-          {(lockedManager || selectedManagerName) && (
-            <div>
-              <p className="mb-1 text-sm text-foreground-muted">Менеджер</p>
-              <p className="rounded-lg border border-border bg-zinc-50 px-3 py-2 text-sm font-medium text-foreground">
-                {lockedManager?.name || selectedManagerName}
-              </p>
-            </div>
-          )}
-
           {ordersLoading ? (
             <p className="text-sm text-foreground-muted">Загрузка заказов…</p>
           ) : ordersError ? (
@@ -249,8 +217,11 @@ function OrderRateContent() {
             </div>
           ) : noOrders ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              У вас пока нет заказов, по которым можно оставить отзыв о менеджере.
-              <div className="mt-3">
+              Нет завершённых заказов, по которым можно оставить отзыв.
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/profile">Личный кабинет</Link>
+                </Button>
                 <Button asChild variant="outline" size="sm">
                   <Link href="/orders">Мои заказы</Link>
                 </Button>
@@ -296,10 +267,9 @@ function OrderRateContent() {
                 <p className="text-sm text-foreground-muted">
                   Для магазина этого заказа нет активных менеджеров. Отправка недоступна.
                 </p>
-              ) : managerLockedToCard || storeManagers.length === 1 ? (
+              ) : storeManagers.length === 1 ? (
                 <p className="rounded-lg border border-border bg-zinc-50 px-3 py-2 text-sm text-foreground">
-                  {storeManagers.find(m => String(m.id) === String(managerId))?.name ||
-                    storeManagers[0]!.name}
+                  {storeManagers[0]!.name}
                 </p>
               ) : (
                 <select
@@ -319,8 +289,7 @@ function OrderRateContent() {
               )}
               {ambiguousManagers ? (
                 <p className="mt-2 text-sm text-amber-800">
-                  В магазине несколько менеджеров — выберите одного из списка. Случайная подстановка
-                  не используется.
+                  В магазине несколько менеджеров — выберите того, кто вас обслуживал.
                 </p>
               ) : null}
             </div>
@@ -338,7 +307,6 @@ function OrderRateContent() {
                       key={v}
                       type="button"
                       onClick={() => setRating(v)}
-                      disabled={noOrders}
                       className={cn(
                         'rounded p-2 transition-colors',
                         rating >= v ? 'text-amber-500' : 'text-zinc-300 hover:text-zinc-400'
@@ -361,7 +329,6 @@ function OrderRateContent() {
                   onChange={e => setComment(e.target.value)}
                   rows={3}
                   maxLength={2000}
-                  disabled={noOrders}
                   className="w-full rounded-lg border border-border bg-white px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:bg-zinc-900"
                 />
               </div>
