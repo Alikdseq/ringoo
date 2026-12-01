@@ -5,6 +5,8 @@
 Отдельный лимит на создание заказа (защита от злоупотреблений).
 """
 
+import ipaddress
+
 from django.core.exceptions import ImproperlyConfigured
 
 from rest_framework.settings import api_settings
@@ -29,7 +31,29 @@ class DynamicThrottleRatesMixin:
             raise ImproperlyConfigured(msg)
 
 
-class AnonReadRateThrottle(DynamicThrottleRatesMixin, AnonRateThrottle):
+def _ip_is_private(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip).is_private
+    except ValueError:
+        return False
+
+
+class PrivateNetworkExemptMixin:
+    """
+    Прямой hop Next.js SSR → Django (Docker DNS web:8000) идёт с REMOTE_ADDR
+    из приватной сети. Без исключения все SSR-запросы делят один anon-ключ и
+    после ~300/час начинают получать 429 → витрина отдаёт ложные 404.
+    Браузерный /api/v1 прокси сохраняет X-Forwarded-For клиента и не затронут.
+    """
+
+    def allow_request(self, request, view):
+        remote = (request.META.get("REMOTE_ADDR") or "").strip()
+        if remote and _ip_is_private(remote):
+            return True
+        return super().allow_request(request, view)
+
+
+class AnonReadRateThrottle(PrivateNetworkExemptMixin, DynamicThrottleRatesMixin, AnonRateThrottle):
     """Повышенный лимит для анонимных запросов к read-only endpoints."""
 
     scope = "anon_read"
