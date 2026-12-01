@@ -13,6 +13,7 @@ import { useHomePageCopy } from '@/lib/locales/useHomePageCopy';
 import { cn } from '@/lib/theme/utils';
 import { HOME_SECTION_CLASS, HOME_SECTION_INNER_CLASS } from '@/lib/theme/spacing';
 import { formatWorkingHours } from '@/lib/stores/workingHours';
+import { isPublicStoreMapCandidate } from '@/lib/stores/publicStoreMap';
 import dynamic from 'next/dynamic';
 
 const StoresMapDynamic = dynamic(
@@ -47,7 +48,7 @@ export function NearbyStoresSection() {
   });
 
   const stores = useMemo(() => {
-    const list = [...(data?.results ?? [])];
+    const list = (data?.results ?? []).filter(isPublicStoreMapCandidate);
     list.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     return list;
   }, [data?.results]);

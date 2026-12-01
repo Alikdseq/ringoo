@@ -1,0 +1,122 @@
+{
+  "version": 2,
+  "source": "Yandex Maps Ringoo organization cards + operator-confirmed coordinates",
+  "checked_at": "2026-12-01",
+  "notes": [
+    "Coordinates are latitude/longitude (WGS84); project/Yandex JS API use [lat, lon].",
+    "Identification is by slug only (kosta-199 slug kept; public address/name become Коста, 201).",
+    "tech-sklad: no street address — coordinates omitted; excluded from public store maps.",
+    "Kosta 201 verified on Yandex org https://yandex.ru/maps/org/ringoo/243539305849/ (ll=44.666319,43.032086)."
+  ],
+  "stores": [
+    {
+      "slug": "ardon-sovetov-1",
+      "name": "Ардон, Советов 1Б",
+      "city": "Ардон",
+      "address": "ул. Советов, 1Б",
+      "latitude": "43.178892",
+      "longitude": "44.304865",
+      "yandex_org_id": "119570461942",
+      "yandex_url": "https://yandex.ru/maps/org/ringoo/119570461942/",
+      "verified_label": "Ringoo, ул. Советов, 1Б, Ардон",
+      "status": "confirmed"
+    },
+    {
+      "slug": "beslan-sigova-52",
+      "name": "Беслан, Сигова 52",
+      "city": "Беслан",
+      "address": "ул. Сигова, 52",
+      "latitude": "43.191335",
+      "longitude": "44.542137",
+      "yandex_org_id": "94455118061",
+      "yandex_url": "https://yandex.ru/maps/org/ringoo/94455118061/",
+      "verified_label": "Ringoo, ул. Сигова, 52, Беслан",
+      "status": "confirmed"
+    },
+    {
+      "slug": "vatutina-33",
+      "name": "Ватутина, 33",
+      "city": "Владикавказ",
+      "address": "ул. Ватутина, 33",
+      "latitude": "43.029111",
+      "longitude": "44.689793",
+      "yandex_org_id": "49570244922",
+      "yandex_url": "https://yandex.ru/maps/org/ringoo/49570244922/",
+      "verified_label": "Ringoo, ул. Ватутина, 33, Владикавказ",
+      "status": "confirmed"
+    },
+    {
+      "slug": "vladikavkazskaya-35",
+      "name": "Владикавказская, 35",
+      "city": "Владикавказ",
+      "address": "ул. Владикавказская, 35",
+      "latitude": "43.048115",
+      "longitude": "44.631762",
+      "yandex_org_id": "1000637198",
+      "yandex_url": "https://yandex.ru/maps/org/ringoo/1000637198/",
+      "verified_label": "Ringoo, Владикавказская ул., 35, Владикавказ",
+      "status": "confirmed"
+    },
+    {
+      "slug": "dovatora-5",
+      "name": "Доватора, 5",
+      "city": "Владикавказ",
+      "address": "ул. Доватора, 5",
+      "latitude": "43.014136",
+      "longitude": "44.662107",
+      "yandex_org_id": "59030951416",
+      "yandex_url": "https://yandex.ru/maps/org/ringoo/59030951416/",
+      "verified_label": "Ringoo, просп. Доватора, 5, Владикавказ",
+      "status": "confirmed"
+    },
+    {
+      "slug": "kirova-41",
+      "name": "Кирова, 41",
+      "city": "Владикавказ",
+      "address": "ул. Кирова, 41",
+      "latitude": "43.035510",
+      "longitude": "44.682544",
+      "yandex_org_id": "49202762492",
+      "yandex_url": "https://yandex.ru/maps/org/ringoo/49202762492/",
+      "verified_label": "Ringoo, ул. Кирова, 41, Владикавказ",
+      "status": "confirmed"
+    },
+    {
+      "slug": "kosta-199",
+      "name": "Коста, 201",
+      "city": "Владикавказ",
+      "address": "ул. Коста, 201",
+      "latitude": "43.032086",
+      "longitude": "44.666319",
+      "yandex_org_id": "243539305849",
+      "yandex_url": "https://yandex.ru/maps/org/ringoo/243539305849/",
+      "verified_label": "Ringoo, просп. Коста, 201, Владикавказ",
+      "status": "confirmed"
+    },
+    {
+      "slug": "kosta-288",
+      "name": "Коста, 288",
+      "city": "Владикавказ",
+      "address": "ул. Коста, 288",
+      "latitude": "43.054427",
+      "longitude": "44.649521",
+      "yandex_org_id": "160606648360",
+      "yandex_url": "https://yandex.ru/maps/org/ringoo/160606648360/",
+      "verified_label": "Ringoo, просп. Коста, 288, корп. 1, Владикавказ",
+      "status": "confirmed"
+    },
+    {
+      "slug": "tech-sklad",
+      "name": "Склад",
+      "city": "Владикавказ",
+      "address": "Склад",
+      "latitude": null,
+      "longitude": null,
+      "yandex_org_id": null,
+      "yandex_url": null,
+      "verified_label": null,
+      "status": "skipped_no_physical_address",
+      "reason": "No confirmed street address; do not invent coordinates or public map marker."
+    }
+  ]
+}

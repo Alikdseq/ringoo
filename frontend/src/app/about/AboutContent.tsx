@@ -20,6 +20,7 @@ import { getOrders, getRatingsSummary } from '@/lib/api/services/orders.service'
 import { useAuth } from '@/lib/hooks/useAuth';
 import type { Order } from '@/types/api';
 import type { Store } from '@/types';
+import { isPublicStoreMapCandidate } from '@/lib/stores/publicStoreMap';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { FilterSelect } from '@/components/ui/FilterSelect';
@@ -328,7 +329,10 @@ export function AboutContent() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const stores: Store[] = storesData?.results ?? [];
+  const stores: Store[] = useMemo(
+    () => (storesData?.results ?? []).filter(isPublicStoreMapCandidate),
+    [storesData?.results]
+  );
 
   const railManagersRef = useRef<HTMLDivElement | null>(null);
   const railReviewsRef = useRef<HTMLDivElement | null>(null);

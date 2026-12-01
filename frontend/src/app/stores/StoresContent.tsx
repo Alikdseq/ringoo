@@ -33,6 +33,7 @@ import {
   isDailySchedule,
   parseOpenClose,
 } from '@/lib/stores/workingHours';
+import { isPublicStoreMapCandidate } from '@/lib/stores/publicStoreMap';
 
 const StoresMapDynamic = dynamic(
   () =>
@@ -151,7 +152,10 @@ export function StoresContent() {
     return storesHeroGalleryApi;
   }, [magazinStaticUrls, storesHeroGalleryApi]);
 
-  const stores: Store[] = data?.results ?? [];
+  const stores: Store[] = useMemo(
+    () => (data?.results ?? []).filter(isPublicStoreMapCandidate),
+    [data?.results]
+  );
 
   /** Единый график для hero — только если у всех магазинов одинаковые working_hours. */
   const heroSchedule = useMemo(() => {

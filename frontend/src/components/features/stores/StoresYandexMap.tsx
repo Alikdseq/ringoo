@@ -6,6 +6,7 @@ import type { Store } from '@/types';
 import { getStores } from '@/lib/api/services/stores.service';
 import { YandexMap, type YandexMapMarker } from '@/components/features/maps/YandexMap';
 import { formatWorkingHours } from '@/lib/stores/workingHours';
+import { isPublicStoreMapCandidate } from '@/lib/stores/publicStoreMap';
 
 function buildBalloon(store: Store): string {
   const addr = [store.city, store.address].filter(Boolean).join(', ');
@@ -25,7 +26,8 @@ function buildBalloon(store: Store): string {
   ].join('');
 }
 
-function storeToMarker(store: Store, selectedId?: string | null): YandexMapMarker | null {
+/** Публично для тестов: магазин без валидных coordinates не даёт маркер. */
+export function storeToMarker(store: Store, selectedId?: string | null): YandexMapMarker | null {
   if (!store.coordinates) return null;
   const lat = Number(store.coordinates.latitude);
   const lon = Number(store.coordinates.longitude);
@@ -71,6 +73,7 @@ export function StoresYandexMap({
 
   const markers = useMemo(() => {
     return stores
+      .filter(isPublicStoreMapCandidate)
       .map(s => storeToMarker(s, selectedStoreId))
       .filter((m): m is YandexMapMarker => Boolean(m));
   }, [stores, selectedStoreId]);
