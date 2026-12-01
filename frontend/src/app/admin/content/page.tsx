@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import {
@@ -8,6 +8,13 @@ import {
   getAdminNews,
   getAdminReviews,
   updateAdminReviewApproval,
+  deleteAdminReview,
+  getAdminManagerRatings,
+  deleteAdminManagerRating,
+  getAdminVideoReviews,
+  createAdminVideoReview,
+  updateAdminVideoReview,
+  deleteAdminVideoReview,
   createAdminArticle,
   updateAdminArticle,
   getAdminArticle,
@@ -19,9 +26,12 @@ import {
   type AdminArticleListItem,
   type AdminNewsListItem,
   type AdminReviewListItem,
+  type AdminManagerRatingListItem,
+  type AdminVideoReviewListItem,
   type AdminArticlePayload,
   type AdminNewsPayload,
 } from '@/lib/api/services/adminContent.service';
+import { getMediaUrl } from '@/lib/image-url';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
@@ -34,7 +44,7 @@ import {
   type PageGalleryPlacement,
 } from '@/lib/api/services/pageGallery.service';
 
-type TabKey = 'articles' | 'news' | 'reviews' | 'gallery';
+type TabKey = 'articles' | 'news' | 'reviews' | 'video-reviews' | 'gallery';
 
 export default function AdminContentPage() {
   const [tab, setTab] = useState<TabKey>('articles');
@@ -45,10 +55,15 @@ export default function AdminContentPage() {
         <h1 className="text-2xl font-semibold text-zinc-900">Контент</h1>
       </div>
 
-      <div className="flex gap-2 border-b border-zinc-200">
+      <div className="flex flex-wrap gap-2 border-b border-zinc-200">
         <TabButton active={tab === 'articles'} onClick={() => setTab('articles')} label="Статьи" />
         <TabButton active={tab === 'news'} onClick={() => setTab('news')} label="Новости" />
         <TabButton active={tab === 'reviews'} onClick={() => setTab('reviews')} label="Отзывы" />
+        <TabButton
+          active={tab === 'video-reviews'}
+          onClick={() => setTab('video-reviews')}
+          label="Видеоотзывы"
+        />
         <TabButton
           active={tab === 'gallery'}
           onClick={() => setTab('gallery')}
@@ -59,6 +74,7 @@ export default function AdminContentPage() {
       {tab === 'articles' && <ArticlesTab />}
       {tab === 'news' && <NewsTab />}
       {tab === 'reviews' && <ReviewsTab />}
+      {tab === 'video-reviews' && <VideoReviewsTab />}
       {tab === 'gallery' && <GalleryTab />}
     </div>
   );
@@ -733,103 +749,571 @@ function NewsTab() {
 }
 
 function ReviewsTab() {
-  const [page, setPage] = useState(1);
+  const [managerPage, setManagerPage] = useState(1);
+  const [productPage, setProductPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<'all' | 'approved' | 'pending'>('all');
 
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['admin', 'content', 'reviews', { page, statusFilter }],
+  const {
+    data: managerData,
+    isLoading: managerLoading,
+    isError: managerError,
+    refetch: refetchManagers,
+  } = useQuery({
+    queryKey: ['admin', 'content', 'manager-ratings', { page: managerPage }],
+    queryFn: () => getAdminManagerRatings({ page: managerPage }),
+  });
+
+  const {
+    data: productData,
+    isLoading: productLoading,
+    isError: productError,
+    refetch: refetchProducts,
+  } = useQuery({
+    queryKey: ['admin', 'content', 'reviews', { page: productPage, statusFilter }],
     queryFn: () =>
       getAdminReviews({
-        page,
+        page: productPage,
         is_approved:
           statusFilter === 'all' ? undefined : statusFilter === 'approved' ? 'true' : 'false',
       }),
+  });
+
+  const deleteManagerMutation = useMutation({
+    mutationFn: (id: string) => deleteAdminManagerRating(id),
+    onSuccess: () => {
+      void refetchManagers();
+    },
   });
 
   const approveMutation = useMutation({
     mutationFn: (review: AdminReviewListItem) =>
       updateAdminReviewApproval(review.id, !review.is_approved),
     onSuccess: () => {
-      void refetch();
+      void refetchProducts();
     },
   });
 
-  const items: AdminReviewListItem[] = data?.results ?? [];
-  const total = data?.count ?? 0;
-  const pageSize = items.length > 0 ? items.length : 20;
-  const totalPages = pageSize > 0 ? Math.ceil(total / pageSize) : 1;
+  const deleteProductMutation = useMutation({
+    mutationFn: (id: string) => deleteAdminReview(id),
+    onSuccess: () => {
+      void refetchProducts();
+    },
+  });
+
+  const managerItems: AdminManagerRatingListItem[] = managerData?.results ?? [];
+  const managerTotal = managerData?.count ?? 0;
+  const managerPageSize = managerItems.length > 0 ? managerItems.length : 20;
+  const managerTotalPages = managerPageSize > 0 ? Math.ceil(managerTotal / managerPageSize) : 1;
+
+  const productItems: AdminReviewListItem[] = productData?.results ?? [];
+  const productTotal = productData?.count ?? 0;
+  const productPageSize = productItems.length > 0 ? productItems.length : 20;
+  const productTotalPages = productPageSize > 0 ? Math.ceil(productTotal / productPageSize) : 1;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-sm font-semibold text-zinc-900">Отзывы</h2>
-        <div className="flex gap-2">
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value as 'all' | 'approved' | 'pending')}
-            className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
-          >
-            <option value="all">Все</option>
-            <option value="approved">Одобренные</option>
-            <option value="pending">На модерации</option>
-          </select>
-          <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
+    <div className="space-y-8">
+      <div className="space-y-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-900">Отзывы о менеджерах</h2>
+            <p className="text-xs text-zinc-500">
+              Публикуются на странице «О нас». Удаление убирает отзыв с витрины.
+            </p>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => refetchManagers()}>
             <RefreshCw className="mr-2 h-4 w-4" />
             Обновить
           </Button>
         </div>
+
+        <Card className="overflow-hidden">
+          {managerLoading ? (
+            <div className="flex min-h-[160px] items-center justify-center">
+              <Loading />
+            </div>
+          ) : managerError ? (
+            <div className="p-4 text-sm text-red-600">Не удалось загрузить отзывы о менеджерах.</div>
+          ) : managerItems.length === 0 ? (
+            <div className="p-4 text-sm text-zinc-500">Отзывов о менеджерах пока нет.</div>
+          ) : (
+            <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+              <table className="w-full min-w-[900px] text-sm">
+                <thead>
+                  <tr className="border-b border-zinc-200 bg-zinc-50 text-xs uppercase text-zinc-500">
+                    <th className="px-3 py-2 text-left">Автор</th>
+                    <th className="px-3 py-2 text-left">Менеджер</th>
+                    <th className="px-3 py-2 text-left">Магазин</th>
+                    <th className="px-3 py-2 text-left">Заказ</th>
+                    <th className="px-3 py-2 text-left">Оценка</th>
+                    <th className="px-3 py-2 text-left">Текст</th>
+                    <th className="px-3 py-2 text-left">Дата</th>
+                    <th className="px-3 py-2 text-right">Действия</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {managerItems.map(row => (
+                    <tr key={row.id} className="border-b border-zinc-100 last:border-0">
+                      <td className="px-3 py-2 text-sm text-zinc-900">
+                        {row.author_name || 'Покупатель'}
+                      </td>
+                      <td className="px-3 py-2 text-xs text-zinc-700">{row.manager_name || '—'}</td>
+                      <td className="px-3 py-2 text-xs text-zinc-600">{row.store_name || '—'}</td>
+                      <td className="px-3 py-2 text-xs text-zinc-600">{row.order_number}</td>
+                      <td className="px-3 py-2 text-xs text-zinc-600">{row.rating}</td>
+                      <td className="max-w-[280px] px-3 py-2 text-xs text-zinc-700">
+                        {row.comment?.trim() || '—'}
+                      </td>
+                      <td className="px-3 py-2 text-xs text-zinc-600">
+                        {formatRuDateTime(row.created_at)}
+                      </td>
+                      <td className="px-3 py-2 text-right text-xs">
+                        <button
+                          type="button"
+                          className="text-red-600 hover:underline"
+                          disabled={deleteManagerMutation.isPending}
+                          onClick={() => {
+                            if (window.confirm('Удалить этот отзыв о менеджере?')) {
+                              deleteManagerMutation.mutate(row.id);
+                            }
+                          }}
+                        >
+                          Удалить
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        {managerTotalPages > 1 && (
+          <div className="flex items-center justify-between text-sm text-zinc-600">
+            <div>
+              Страница {managerPage} из {managerTotalPages}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={managerPage <= 1}
+                onClick={() => setManagerPage(p => Math.max(1, p - 1))}
+              >
+                Назад
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={managerPage >= managerTotalPages}
+                onClick={() => setManagerPage(p => Math.min(managerTotalPages, p + 1))}
+              >
+                Вперёд
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
+
+      <div className="space-y-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-900">Отзывы о товарах</h2>
+            <p className="text-xs text-zinc-500">Модерация и удаление отзывов каталога.</p>
+          </div>
+          <div className="flex gap-2">
+            <select
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value as 'all' | 'approved' | 'pending')}
+              className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
+            >
+              <option value="all">Все</option>
+              <option value="approved">Одобренные</option>
+              <option value="pending">На модерации</option>
+            </select>
+            <Button type="button" variant="outline" size="sm" onClick={() => refetchProducts()}>
+              <RefreshCw className="mr-2 h-4 w-4" />
+              Обновить
+            </Button>
+          </div>
+        </div>
+
+        <Card className="overflow-hidden">
+          {productLoading ? (
+            <div className="flex min-h-[160px] items-center justify-center">
+              <Loading />
+            </div>
+          ) : productError ? (
+            <div className="p-4 text-sm text-red-600">Не удалось загрузить отзывы о товарах.</div>
+          ) : productItems.length === 0 ? (
+            <div className="p-4 text-sm text-zinc-500">Отзывы по текущему фильтру не найдены.</div>
+          ) : (
+            <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+              <table className="w-full min-w-[800px] text-sm">
+                <thead>
+                  <tr className="border-b border-zinc-200 bg-zinc-50 text-xs uppercase text-zinc-500">
+                    <th className="px-3 py-2 text-left">Автор</th>
+                    <th className="px-3 py-2 text-left">Рейтинг</th>
+                    <th className="px-3 py-2 text-left">Текст</th>
+                    <th className="px-3 py-2 text-left">Статус</th>
+                    <th className="px-3 py-2 text-left">Дата</th>
+                    <th className="px-3 py-2 text-right">Действия</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {productItems.map(review => {
+                    const created = formatRuDateTime(review.created_at);
+                    return (
+                      <tr key={review.id} className="border-b border-zinc-100 last:border-0">
+                        <td className="px-3 py-2 text-sm text-zinc-900">{review.name}</td>
+                        <td className="px-3 py-2 text-xs text-zinc-600">{review.rating}</td>
+                        <td className="px-3 py-2 text-xs text-zinc-700">{review.comment}</td>
+                        <td className="px-3 py-2 text-xs">
+                          {review.is_approved ? (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                              Одобрен
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-zinc-500">
+                              На модерации
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-zinc-600">{created}</td>
+                        <td className="space-x-3 px-3 py-2 text-right text-xs">
+                          <button
+                            type="button"
+                            className="text-[var(--color-brand)] hover:underline"
+                            onClick={() => approveMutation.mutate(review)}
+                            disabled={approveMutation.isPending}
+                          >
+                            {review.is_approved ? 'Отклонить' : 'Одобрить'}
+                          </button>
+                          <button
+                            type="button"
+                            className="text-red-600 hover:underline"
+                            disabled={deleteProductMutation.isPending}
+                            onClick={() => {
+                              if (window.confirm('Удалить отзыв о товаре?')) {
+                                deleteProductMutation.mutate(review.id);
+                              }
+                            }}
+                          >
+                            Удалить
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        {productTotalPages > 1 && (
+          <div className="flex items-center justify-between text-sm text-zinc-600">
+            <div>
+              Страница {productPage} из {productTotalPages}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={productPage <= 1}
+                onClick={() => setProductPage(p => Math.max(1, p - 1))}
+              >
+                Назад
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={productPage >= productTotalPages}
+                onClick={() => setProductPage(p => Math.min(productTotalPages, p + 1))}
+              >
+                Вперёд
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function VideoReviewsTab() {
+  const [page, setPage] = useState(1);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [posterFile, setPosterFile] = useState<File | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    title: '',
+    author_name: '',
+    city: '',
+    quote: '',
+    sort_order: 0,
+    is_active: true,
+  });
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['admin', 'content', 'video-reviews', { page }],
+    queryFn: () => getAdminVideoReviews({ page }),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (fd: FormData) => createAdminVideoReview(fd),
+    onSuccess: () => {
+      setForm({ title: '', author_name: '', city: '', quote: '', sort_order: 0, is_active: true });
+      setVideoFile(null);
+      setPosterFile(null);
+      setFormError(null);
+      void refetch();
+    },
+    onError: () => setFormError('Не удалось загрузить видеоотзыв. Проверьте формат и размер файла.'),
+  });
+
+  const patchMutation = useMutation({
+    mutationFn: ({ id, fd }: { id: string; fd: FormData }) => updateAdminVideoReview(id, fd),
+    onSuccess: () => {
+      void refetch();
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteAdminVideoReview(id),
+    onSuccess: () => {
+      void refetch();
+    },
+  });
+
+  const items: AdminVideoReviewListItem[] = data?.results ?? [];
+  const total = data?.count ?? 0;
+  const pageSize = items.length > 0 ? items.length : 20;
+  const totalPages = pageSize > 0 ? Math.ceil(total / pageSize) : 1;
+
+  const handleCreate = (e: FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!form.author_name.trim()) {
+      setFormError('Укажите имя автора.');
+      return;
+    }
+    if (!videoFile) {
+      setFormError('Выберите видеофайл (.mp4, .webm, .mov, до 10 МБ).');
+      return;
+    }
+    const fd = new FormData();
+    fd.append('title', form.title);
+    fd.append('author_name', form.author_name.trim());
+    fd.append('city', form.city);
+    fd.append('quote', form.quote);
+    fd.append('sort_order', String(form.sort_order || 0));
+    fd.append('is_active', String(form.is_active));
+    fd.append('video', videoFile);
+    if (posterFile) fd.append('poster', posterFile);
+    createMutation.mutate(fd);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-zinc-900">Видеоотзывы</h2>
+          <p className="text-xs text-zinc-500">
+            Блок на главной. Неактивные записи остаются здесь, но скрыты на сайте.
+          </p>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Обновить
+        </Button>
+      </div>
+
+      <Card className="space-y-3 p-4">
+        <h3 className="text-sm font-medium text-zinc-900">Добавить видеоотзыв</h3>
+        <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleCreate}>
+          <label className="text-xs text-zinc-600">
+            Автор *
+            <input
+              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+              value={form.author_name}
+              onChange={e => setForm(f => ({ ...f, author_name: e.target.value }))}
+              required
+            />
+          </label>
+          <label className="text-xs text-zinc-600">
+            Заголовок
+            <input
+              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+              value={form.title}
+              onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
+            />
+          </label>
+          <label className="text-xs text-zinc-600">
+            Город
+            <input
+              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+              value={form.city}
+              onChange={e => setForm(f => ({ ...f, city: e.target.value }))}
+            />
+          </label>
+          <label className="text-xs text-zinc-600">
+            Порядок
+            <input
+              type="number"
+              min={0}
+              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+              value={form.sort_order}
+              onChange={e => setForm(f => ({ ...f, sort_order: Number(e.target.value) || 0 }))}
+            />
+          </label>
+          <label className="text-xs text-zinc-600 sm:col-span-2">
+            Короткий текст
+            <input
+              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+              value={form.quote}
+              onChange={e => setForm(f => ({ ...f, quote: e.target.value }))}
+            />
+          </label>
+          <label className="text-xs text-zinc-600">
+            Видеофайл * (.mp4 / .webm / .mov, до 10 МБ)
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+              className="mt-1 block w-full text-sm"
+              onChange={e => setVideoFile(e.target.files?.[0] ?? null)}
+              required
+            />
+          </label>
+          <label className="text-xs text-zinc-600">
+            Обложка (poster)
+            <input
+              type="file"
+              accept="image/*"
+              className="mt-1 block w-full text-sm"
+              onChange={e => setPosterFile(e.target.files?.[0] ?? null)}
+            />
+          </label>
+          <label className="flex items-center gap-2 text-sm text-zinc-700 sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={form.is_active}
+              onChange={e => setForm(f => ({ ...f, is_active: e.target.checked }))}
+            />
+            Опубликовать на главной
+          </label>
+          {formError ? <p className="text-xs text-red-600 sm:col-span-2">{formError}</p> : null}
+          <div className="sm:col-span-2">
+            <Button type="submit" size="sm" disabled={createMutation.isPending}>
+              {createMutation.isPending ? 'Загрузка…' : 'Добавить'}
+            </Button>
+          </div>
+        </form>
+      </Card>
 
       <Card className="overflow-hidden">
         {isLoading ? (
-          <div className="flex min-h-[200px] items-center justify-center">
+          <div className="flex min-h-[160px] items-center justify-center">
             <Loading />
           </div>
         ) : isError ? (
-          <div className="p-4 text-sm text-red-600">Не удалось загрузить отзывы.</div>
+          <div className="p-4 text-sm text-red-600">Не удалось загрузить видеоотзывы.</div>
         ) : items.length === 0 ? (
-          <div className="p-4 text-sm text-zinc-500">Отзывы по текущему фильтру не найдены.</div>
+          <div className="p-4 text-sm text-zinc-500">Видеоотзывов пока нет.</div>
         ) : (
           <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-            <table className="w-full min-w-[800px] text-sm">
+            <table className="w-full min-w-[960px] text-sm">
               <thead>
                 <tr className="border-b border-zinc-200 bg-zinc-50 text-xs uppercase text-zinc-500">
+                  <th className="px-3 py-2 text-left">Превью</th>
                   <th className="px-3 py-2 text-left">Автор</th>
-                  <th className="px-3 py-2 text-left">Рейтинг</th>
-                  <th className="px-3 py-2 text-left">Текст</th>
-                  <th className="px-3 py-2 text-left">Статус</th>
+                  <th className="px-3 py-2 text-left">Заголовок</th>
+                  <th className="px-3 py-2 text-left">Порядок</th>
+                  <th className="px-3 py-2 text-left">Публикация</th>
                   <th className="px-3 py-2 text-left">Дата</th>
                   <th className="px-3 py-2 text-right">Действия</th>
                 </tr>
               </thead>
               <tbody>
-                {items.map(review => {
-                  const created = formatRuDateTime(review.created_at);
+                {items.map(row => {
+                  const posterUrl = row.poster ? getMediaUrl(row.poster) : null;
+                  const videoUrl = row.video ? getMediaUrl(row.video) : null;
                   return (
-                    <tr key={review.id} className="border-b border-zinc-100 last:border-0">
-                      <td className="px-3 py-2 text-sm text-zinc-900">{review.name}</td>
-                      <td className="px-3 py-2 text-xs text-zinc-600">{review.rating}</td>
-                      <td className="px-3 py-2 text-xs text-zinc-700">{review.comment}</td>
+                    <tr key={row.id} className="border-b border-zinc-100 last:border-0">
+                      <td className="px-3 py-2">
+                        {posterUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={posterUrl}
+                            alt=""
+                            className="h-14 w-10 rounded object-cover bg-zinc-100"
+                          />
+                        ) : videoUrl ? (
+                          <video
+                            src={videoUrl}
+                            className="h-14 w-10 rounded object-cover bg-zinc-900"
+                            muted
+                            preload="metadata"
+                          />
+                        ) : (
+                          <span className="text-xs text-zinc-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-sm text-zinc-900">{row.author_name}</td>
+                      <td className="px-3 py-2 text-xs text-zinc-700">{row.title || '—'}</td>
+                      <td className="px-3 py-2 text-xs text-zinc-600">{row.sort_order}</td>
                       <td className="px-3 py-2 text-xs">
-                        {review.is_approved ? (
+                        {row.is_active ? (
                           <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                            Одобрен
+                            На сайте
                           </span>
                         ) : (
                           <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-zinc-500">
-                            На модерации
+                            Скрыт
                           </span>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-xs text-zinc-600">{created}</td>
-                      <td className="px-3 py-2 text-right text-xs">
+                      <td className="px-3 py-2 text-xs text-zinc-600">
+                        {formatRuDateTime(row.created_at)}
+                      </td>
+                      <td className="space-x-3 px-3 py-2 text-right text-xs">
+                        {videoUrl ? (
+                          <a
+                            href={videoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[var(--color-brand)] hover:underline"
+                          >
+                            Смотреть
+                          </a>
+                        ) : null}
                         <button
                           type="button"
                           className="text-[var(--color-brand)] hover:underline"
-                          onClick={() => approveMutation.mutate(review)}
-                          disabled={approveMutation.isPending}
+                          disabled={patchMutation.isPending}
+                          onClick={() => {
+                            const fd = new FormData();
+                            fd.append('is_active', String(!row.is_active));
+                            patchMutation.mutate({ id: row.id, fd });
+                          }}
                         >
-                          {review.is_approved ? 'Отклонить' : 'Одобрить'}
+                          {row.is_active ? 'Снять с публикации' : 'Опубликовать'}
+                        </button>
+                        <button
+                          type="button"
+                          className="text-red-600 hover:underline"
+                          disabled={deleteMutation.isPending}
+                          onClick={() => {
+                            if (window.confirm('Удалить видеоотзыв и файл из хранилища?')) {
+                              deleteMutation.mutate(row.id);
+                            }
+                          }}
+                        >
+                          Удалить
                         </button>
                       </td>
                     </tr>

@@ -453,12 +453,10 @@ export default function CheckoutPage() {
     if (checkoutBusy) return;
     setConsentError(null);
     if (!validateDeliveryStep() || !validatePaymentStep()) return;
-    if (!consentPersonalData) {
-      setConsentError('Необходимо согласие на обработку персональных данных');
-      return;
-    }
-    if (!consentOffer) {
-      setConsentError('Необходимо принять условия публичной оферты');
+    if (!consentPersonalData || !consentOffer) {
+      setConsentError(
+        'Чтобы оформить заказ, отметьте согласие на обработку персональных данных и условия оферты'
+      );
       return;
     }
     const deliveryAddress =
@@ -986,7 +984,7 @@ export default function CheckoutPage() {
                   onConsentPersonalChange={setConsentPersonalData}
                   consentOffer={consentOffer}
                   onConsentOfferChange={setConsentOffer}
-                  showOffer
+                  unifiedRequired
                   consentMarketing={consentNewsletter}
                   onConsentMarketingChange={setConsentNewsletter}
                 />

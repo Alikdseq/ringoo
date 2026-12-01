@@ -117,9 +117,20 @@ function useAutoScrollRail(
 function ordersEligibleForStore(orders: Order[], storeId: string) {
   return orders.filter(
     o =>
-      o.store === storeId &&
+      o.store != null &&
+      String(o.store) === String(storeId) &&
       o.status !== 'cancelled' &&
       o.closure_result !== 'cancelled'
+  );
+}
+
+function rateableOrders(orders: Order[]) {
+  return orders.filter(
+    o =>
+      o.store != null &&
+      o.status !== 'cancelled' &&
+      o.closure_result !== 'cancelled' &&
+      !o.has_rating
   );
 }
 
@@ -146,10 +157,13 @@ function ManagerCard({
   );
   const canRate = fromStore.some(o => !o.has_rating);
   const orderForRate = fromStore.find(o => !o.has_rating);
-  const reviewHref =
-    canRate && orderForRate
-      ? `/order-rate?order_id=${encodeURIComponent(orderForRate.id)}&manager_id=${encodeURIComponent(manager.id)}`
-      : null;
+  const reviewHref = !isAuthenticated
+    ? `/login?next=${encodeURIComponent(
+        `/order-rate?store_id=${encodeURIComponent(storeId)}&manager_id=${encodeURIComponent(manager.id)}`
+      )}`
+    : canRate && orderForRate
+      ? `/order-rate?order_id=${encodeURIComponent(orderForRate.id)}&manager_id=${encodeURIComponent(manager.id)}&store_id=${encodeURIComponent(storeId)}`
+      : `/order-rate?store_id=${encodeURIComponent(storeId)}&manager_id=${encodeURIComponent(manager.id)}`;
 
   let reviewTitle: string | undefined;
   if (!isAuthenticated) {
@@ -161,6 +175,9 @@ function ManagerCard({
   } else if (!ordersLoading && fromStore.length > 0 && !canRate) {
     reviewTitle = 'Заказы в этом магазине уже оценены.';
   }
+
+  const reviewDisabled =
+    isAuthenticated && (ordersLoading || fromStore.length === 0 || !canRate);
 
   return (
     <Card className="relative overflow-hidden rounded-3xl border border-border bg-white p-5 transition-transform duration-200 hover:scale-[1.02]">
@@ -226,27 +243,17 @@ function ManagerCard({
             <Link href={staffProfilePath(manager.slug)}>Профиль консультанта</Link>
           </Button>
         ) : null}
-        {reviewHref ? (
-          <Button asChild className="w-full">
+        {reviewDisabled ? (
+          <Button type="button" className="w-full" disabled title={reviewTitle}>
+            <Star className="mr-2 h-4 w-4" />
+            {ordersLoading ? 'Проверка заказов…' : 'Оставить отзыв'}
+          </Button>
+        ) : (
+          <Button asChild className="w-full" title={reviewTitle}>
             <Link href={reviewHref}>
               <Star className="mr-2 h-4 w-4" />
               Оставить отзыв
             </Link>
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            className="w-full"
-            disabled={ordersLoading || !isAuthenticated || fromStore.length === 0 || !canRate}
-            title={reviewTitle}
-          >
-            <Star className="mr-2 h-4 w-4" />
-            {ordersLoading && isAuthenticated ? 'Проверка заказов…' : 'Оставить отзыв'}
-          </Button>
-        )}
-        {!isAuthenticated && (
-          <Button asChild variant="outline" size="sm" className="w-full">
-            <Link href={`/login?next=${encodeURIComponent('/about')}`}>Войти в аккаунт</Link>
           </Button>
         )}
       </div>
@@ -302,11 +309,12 @@ export function AboutContent() {
 
   const { isAuthenticated } = useAuth();
   const { data: ordersData, isLoading: ordersLoading } = useQuery({
-    queryKey: ['orders'],
-    queryFn: () => getOrders(),
+    queryKey: ['orders', 'about-rate'],
+    queryFn: () => getOrders({ page_size: 100 }),
     enabled: isAuthenticated,
   });
   const orders = ordersData?.results ?? [];
+  const canLeaveAnyManagerReview = rateableOrders(orders).length > 0;
 
   const { data: managers = [], isLoading: managersLoading } = useQuery({
     queryKey: ['managers'],
@@ -655,11 +663,28 @@ export function AboutContent() {
                     {formatCountRu(count, 'отзыв', 'отзыва', 'отзывов')}
                   </p>
                   <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center lg:justify-start">
-                    <Button asChild variant="secondary">
-                      <a href={WHATSAPP_LINK} target="_blank" rel="noopener noreferrer">
-                        Оставить отзыв
-                      </a>
-                    </Button>
+                    {isAuthenticated && !ordersLoading && !canLeaveAnyManagerReview ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled
+                        title="У вас пока нет заказов, по которым можно оставить отзыв о менеджере"
+                      >
+                        Оставить отзыв о менеджере
+                      </Button>
+                    ) : (
+                      <Button asChild variant="secondary">
+                        <Link
+                          href={
+                            isAuthenticated
+                              ? '/order-rate'
+                              : `/login?next=${encodeURIComponent('/order-rate')}`
+                          }
+                        >
+                          Оставить отзыв о менеджере
+                        </Link>
+                      </Button>
+                    )}
                     <Button asChild variant="secondary">
                       <Link href="/profile">Все отзывы</Link>
                     </Button>

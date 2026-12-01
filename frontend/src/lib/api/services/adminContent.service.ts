@@ -276,3 +276,86 @@ export async function updateAdminReviewApproval(
   );
   return data;
 }
+
+export async function deleteAdminReview(id: string): Promise<void> {
+  await apiClient.delete(`/admin/content/reviews/${id}/patch/`);
+}
+
+/** Отзывы о менеджерах (блок «О нас» / ratings-summary). */
+export interface AdminManagerRatingListItem {
+  id: string;
+  order: string;
+  order_number: string;
+  manager: string | null;
+  manager_name: string | null;
+  store_name: string | null;
+  author_name: string | null;
+  rating: number;
+  comment: string | null;
+  created_at: string;
+}
+
+export async function getAdminManagerRatings(
+  params: { page?: number } = {}
+): Promise<PaginatedResponse<AdminManagerRatingListItem>> {
+  const { data } = await apiClient.get<PaginatedResponse<AdminManagerRatingListItem>>(
+    '/admin/content/manager-ratings/',
+    { params }
+  );
+  return data;
+}
+
+export async function deleteAdminManagerRating(id: string): Promise<void> {
+  await apiClient.delete(`/admin/content/manager-ratings/${id}/`);
+}
+
+export interface AdminVideoReviewListItem {
+  id: string;
+  title: string;
+  author_name: string;
+  city: string;
+  quote: string;
+  video: string | null;
+  poster: string | null;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function getAdminVideoReviews(
+  params: { page?: number } = {}
+): Promise<PaginatedResponse<AdminVideoReviewListItem>> {
+  const { data } = await apiClient.get<PaginatedResponse<AdminVideoReviewListItem>>(
+    '/admin/content/video-reviews/',
+    { params }
+  );
+  return data;
+}
+
+export async function createAdminVideoReview(
+  formData: FormData
+): Promise<AdminVideoReviewListItem> {
+  const { data } = await apiClient.post<AdminVideoReviewListItem>(
+    '/admin/content/video-reviews/create/',
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return data;
+}
+
+export async function updateAdminVideoReview(
+  id: string,
+  formData: FormData
+): Promise<AdminVideoReviewListItem> {
+  const { data } = await apiClient.patch<AdminVideoReviewListItem>(
+    `/admin/content/video-reviews/${id}/`,
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return data;
+}
+
+export async function deleteAdminVideoReview(id: string): Promise<void> {
+  await apiClient.delete(`/admin/content/video-reviews/${id}/`);
+}

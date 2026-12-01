@@ -1,12 +1,20 @@
-"""Admin API: Tag, Article, News — список и CRUD; Review moderation."""
+"""Admin API: Tag, Article, News — список и CRUD; Review / ManagerRating / VideoReview."""
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers, status
-from rest_framework.generics import CreateAPIView, ListAPIView, RetrieveAPIView, UpdateAPIView
+from rest_framework.generics import (
+    CreateAPIView,
+    DestroyAPIView,
+    ListAPIView,
+    RetrieveAPIView,
+    UpdateAPIView,
+)
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
-from apps.content.models import Article, News, PageGalleryImage, Review, Tag
+from apps.content.models import Article, News, PageGalleryImage, Review, Tag, VideoReview
+from apps.orders.models import ManagerRating
 
 from ..permissions import RINGOO_GROUP_CONTENT, admin_permissions
 
@@ -199,9 +207,162 @@ class ReviewAdminUpdateView(UpdateAPIView):
     permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
     queryset = Review.objects.all()
     serializer_class = ReviewModerationSerializer
-    http_method_names = ["patch"]
+    http_method_names = ["patch", "delete"]
     lookup_url_kwarg = "pk"
     lookup_field = "pk"
+
+    def delete(self, request, *args, **kwargs):
+        instance = self.get_object()
+        instance.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ManagerRatingAdminSerializer(serializers.ModelSerializer):
+    """Отзывы о менеджерах — то, что публикуется на «О нас»."""
+
+    order_number = serializers.CharField(source="order.order_number", read_only=True)
+    manager_name = serializers.SerializerMethodField()
+    store_name = serializers.SerializerMethodField()
+    author_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ManagerRating
+        fields = (
+            "id",
+            "order",
+            "order_number",
+            "manager",
+            "manager_name",
+            "store_name",
+            "author_name",
+            "rating",
+            "comment",
+            "created_at",
+        )
+        read_only_fields = fields
+
+    def get_manager_name(self, obj):
+        return obj.manager.name if obj.manager_id else None
+
+    def get_store_name(self, obj):
+        if not obj.manager_id:
+            return None
+        store = getattr(obj.manager, "store", None)
+        return store.name if store else None
+
+    def get_author_name(self, obj):
+        order = getattr(obj, "order", None)
+        if not order:
+            return None
+        name = (getattr(order, "full_name", None) or "").strip()
+        return name or None
+
+
+class ManagerRatingAdminListView(ListAPIView):
+    permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
+    serializer_class = ManagerRatingAdminSerializer
+    pagination_class = PageNumberPagination
+
+    def get_queryset(self):
+        return ManagerRating.objects.select_related(
+            "order", "manager", "manager__store"
+        ).order_by("-created_at")
+
+
+class ManagerRatingAdminDeleteView(DestroyAPIView):
+    """DELETE — удаление отзыва о менеджере (пропадает с витрины ratings-summary)."""
+
+    permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
+    queryset = ManagerRating.objects.all()
+    lookup_url_kwarg = "pk"
+    lookup_field = "pk"
+
+
+class VideoReviewAdminSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = VideoReview
+        fields = (
+            "id",
+            "title",
+            "author_name",
+            "city",
+            "quote",
+            "video",
+            "poster",
+            "sort_order",
+            "is_active",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = ("id", "created_at", "updated_at")
+
+    def _full_clean_or_raise(self, instance: VideoReview) -> None:
+        try:
+            instance.full_clean()
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict or exc.messages) from exc
+
+    def create(self, validated_data):
+        instance = VideoReview(**validated_data)
+        self._full_clean_or_raise(instance)
+        instance.save()
+        return instance
+
+    def update(self, instance, validated_data):
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        self._full_clean_or_raise(instance)
+        instance.save()
+        return instance
+
+
+class VideoReviewAdminListView(ListAPIView):
+    permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
+    serializer_class = VideoReviewAdminSerializer
+    pagination_class = PageNumberPagination
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get_queryset(self):
+        return VideoReview.objects.all().order_by("sort_order", "-created_at")
+
+
+class VideoReviewAdminCreateView(CreateAPIView):
+    permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
+    queryset = VideoReview.objects.all()
+    serializer_class = VideoReviewAdminSerializer
+    parser_classes = [MultiPartParser, FormParser]
+
+
+class VideoReviewAdminUpdateDeleteView(UpdateAPIView):
+    permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
+    queryset = VideoReview.objects.all()
+    serializer_class = VideoReviewAdminSerializer
+    http_method_names = ["get", "patch", "delete"]
+    lookup_url_kwarg = "pk"
+    lookup_field = "pk"
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request, *args, **kwargs):
+        instance = self.get_object()
+        return Response(self.get_serializer(instance).data)
+
+    def delete(self, request, *args, **kwargs):
+        instance = self.get_object()
+        for field_name in ("video", "poster"):
+            field = getattr(instance, field_name, None)
+            if not field:
+                continue
+            try:
+                field.close()
+            except Exception:
+                pass
+            try:
+                field.delete(save=False)
+            except OSError:
+                # WinError 32: файл ещё удерживается процессом; запись удаляем всё равно.
+                pass
+        instance.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class PageGalleryAdminSerializer(serializers.ModelSerializer):

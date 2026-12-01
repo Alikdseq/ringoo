@@ -221,6 +221,31 @@ urlpatterns = [
     path("content/reviews/", content.ReviewAdminListView.as_view(), name="review-list"),
     path("content/reviews/<uuid:pk>/patch/", content.ReviewAdminUpdateView.as_view(), name="review-update"),
     path(
+        "content/manager-ratings/",
+        content.ManagerRatingAdminListView.as_view(),
+        name="manager-rating-list",
+    ),
+    path(
+        "content/manager-ratings/<uuid:pk>/",
+        content.ManagerRatingAdminDeleteView.as_view(),
+        name="manager-rating-delete",
+    ),
+    path(
+        "content/video-reviews/",
+        content.VideoReviewAdminListView.as_view(),
+        name="video-review-list",
+    ),
+    path(
+        "content/video-reviews/create/",
+        content.VideoReviewAdminCreateView.as_view(),
+        name="video-review-create",
+    ),
+    path(
+        "content/video-reviews/<uuid:pk>/",
+        content.VideoReviewAdminUpdateDeleteView.as_view(),
+        name="video-review-update-delete",
+    ),
+    path(
         "content/page-gallery/",
         content.PageGalleryAdminListView.as_view(),
         name="page-gallery-list",
