@@ -368,6 +368,7 @@ class WarehousePointTests(TestCase):
                 ],
                 "total_amount": Decimal("10.00"),
                 "consent_personal_data": True,
+                "consent_offer": True,
             }
         )
         self.assertTrue(s.is_valid(), s.errors)

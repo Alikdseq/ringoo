@@ -88,8 +88,10 @@ Content-Type: application/json
 ### Заказы
 
 - `GET /api/v1/orders/` - Список заказов пользователя
-- `POST /api/v1/orders/` - Создать заказ
+- `POST /api/v1/orders/` - Создать заказ (`consent_personal_data`, `consent_offer` обязательны; `consent_marketing` опционален)
 - `GET /api/v1/orders/{id}/` - Детали заказа
+- `POST /api/v1/orders/status/` - Статус заказа по номеру + телефону (урезанный без guest_token)
+- `POST /api/v1/orders/rate/` - Оценка менеджера по заказу (менеджер только из магазина заказа)
 
 ### Магазины
 
@@ -116,6 +118,7 @@ Content-Type: application/json
 - `GET /api/v1/content/reviews/` - Список отзывов
 - `POST /api/v1/content/reviews/` - Создать отзыв
 - `GET /api/v1/content/page-gallery/?placement=stores_hero|about_hero` - Галерея hero-блока страниц «Магазины» / «О нас»
+- `GET /api/v1/content/video-reviews/` - Активные видеоотзывы для главной
 
 ### Admin API (staff)
 

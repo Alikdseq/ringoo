@@ -18,5 +18,6 @@ router.register(r"reviews", views.ReviewViewSet, basename="review")
 
 urlpatterns = [
     path("page-gallery/", views.PageGalleryListView.as_view(), name="page-gallery-list"),
+    path("video-reviews/", views.VideoReviewListView.as_view(), name="video-review-list"),
     path("", include(router.urls)),
 ]

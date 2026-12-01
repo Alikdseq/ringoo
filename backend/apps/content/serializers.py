@@ -4,7 +4,7 @@
 
 from rest_framework import serializers
 
-from .models import Article, News, PageGalleryImage, Review, Tag
+from .models import Article, News, PageGalleryImage, Review, Tag, VideoReview
 
 
 class TagSerializer(serializers.ModelSerializer):
@@ -169,6 +169,39 @@ class PageGalleryImageSerializer(serializers.ModelSerializer):
 
         request = self.context.get("request")
         return absolute_media_url(request, obj.image.url)
+
+
+class VideoReviewSerializer(serializers.ModelSerializer):
+    video_url = serializers.SerializerMethodField()
+    poster_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = VideoReview
+        fields = (
+            "id",
+            "title",
+            "author_name",
+            "city",
+            "quote",
+            "video_url",
+            "poster_url",
+            "sort_order",
+        )
+        read_only_fields = fields
+
+    def get_video_url(self, obj):
+        if not obj.video:
+            return None
+        from config.public_urls import absolute_media_url
+
+        return absolute_media_url(self.context.get("request"), obj.video.url)
+
+    def get_poster_url(self, obj):
+        if not obj.poster:
+            return None
+        from config.public_urls import absolute_media_url
+
+        return absolute_media_url(self.context.get("request"), obj.poster.url)
 
 
 class ReviewCreateSerializer(serializers.ModelSerializer):

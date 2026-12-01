@@ -57,6 +57,7 @@ class MissingProductRequestCreateAPITest(TestCase):
             "contact_email": "guest@example.com",
             "comment": "Ищу этот товар",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(self.url, data, format="json")
         self.assertEqual(response.status_code, 201)
@@ -79,6 +80,7 @@ class MissingProductRequestCreateAPITest(TestCase):
             "product_name": "Товар",
             "contact_phone": "+79997777777",
             "consent_personal_data": True,
+            "consent_offer": True,
             "consent_marketing": True,
         }
         response = self.client.post(self.url, data, format="json")

@@ -26,6 +26,8 @@ export interface CreateOrderPayload {
   bonus_used: string;
   comment?: string | null;
   consent_personal_data: boolean;
+  /** Акцепт публичной оферты (обязателен на backend). */
+  consent_offer: boolean;
   consent_marketing?: boolean;
   /** FUNC-003: подтверждение новых цен после price_changed. */
   accept_price_changes?: boolean;
@@ -77,6 +79,7 @@ export async function reorderOrder(orderId: string): Promise<ReorderResult> {
 export interface OrderListParams {
   status?: string;
   page?: number;
+  page_size?: number;
   payment_type?: string;
   delivery_type?: string;
   date_from?: string;

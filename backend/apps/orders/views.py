@@ -27,6 +27,7 @@ from config.throttling import (
     OrderCreateRateThrottle,
     OrderRateAnonThrottle,
     OrderTrackAnonThrottle,
+    OrderTrackByNumberThrottle,
 )
 
 from .models import ManagerRating, Order, OrderItem
@@ -268,6 +269,13 @@ class OrderListCreateView(APIView):
                     user=order.user,
                     order=order,
                 )
+                if attrs.get("consent_offer"):
+                    record_consent(
+                        request,
+                        ConsentRecord.TYPE_OFFER,
+                        user=order.user,
+                        order=order,
+                    )
                 if attrs.get("consent_marketing"):
                     record_consent(
                         request,
@@ -527,8 +535,11 @@ def _guest_track_response(request, order, *, phone: str, order_number: str):
             {
                 "order_number": order.order_number,
                 "status": order.status,
+                "display_status": order.display_status_code(),
+                "closure_result": order.closure_result,
                 "created_at": order.created_at,
                 "payment_type": order.payment_type,
+                "payment_status": order.payment_status,
                 "delivery_type": order.delivery_type,
                 "guest_token_required": True,
             }
@@ -543,26 +554,43 @@ class OrderTrackView(APIView):
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [OrderTrackAnonThrottle]
+    throttle_classes = [OrderTrackAnonThrottle, OrderTrackByNumberThrottle]
 
     def get(self, request):
         order_number = (request.query_params.get("order_number") or "").strip()
         phone = (request.query_params.get("phone") or "").strip()
+        # Одинаковый 404 и текст для пустых полей / нет заказа / несовпавший телефон
+        # (не раскрываем существование заказа кодом ответа).
         if not order_number or not phone:
             return Response(
-                {"detail": "Укажите номер заказа и телефон."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {
+                    "detail": (
+                        "Не удалось найти заказ с указанными данными. "
+                        "Проверьте номер заказа и телефона."
+                    )
+                },
+                status=status.HTTP_404_NOT_FOUND,
             )
         order = Order.objects.prefetch_related("items").filter(order_number=order_number).first()
         if not order or not _phone_matches_order(order.phone, phone):
             return Response(
-                {"detail": "Заказ не найден или телефон не совпадает."},
+                {
+                    "detail": (
+                        "Не удалось найти заказ с указанными данными. "
+                        "Проверьте номер заказа и телефона."
+                    )
+                },
                 status=status.HTTP_404_NOT_FOUND,
             )
         resp = _guest_track_response(request, order, phone=phone, order_number=order_number)
         if resp is None:
             return Response(
-                {"detail": "Заказ не найден или телефон не совпадает."},
+                {
+                    "detail": (
+                        "Не удалось найти заказ с указанными данными. "
+                        "Проверьте номер заказа и телефона."
+                    )
+                },
                 status=status.HTTP_404_NOT_FOUND,
             )
         return resp
@@ -575,7 +603,7 @@ class OrderStatusView(APIView):
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [OrderTrackAnonThrottle]
+    throttle_classes = [OrderTrackAnonThrottle, OrderTrackByNumberThrottle]
 
     def post(self, request):
         data = request.data or {}
@@ -583,21 +611,36 @@ class OrderStatusView(APIView):
         phone = str(data.get("phone") or "").strip()
         if not order_number or not phone:
             return Response(
-                {"detail": "Укажите номер заказа и телефон."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {
+                    "detail": (
+                        "Не удалось найти заказ с указанными данными. "
+                        "Проверьте номер заказа и телефона."
+                    )
+                },
+                status=status.HTTP_404_NOT_FOUND,
             )
         order = (
             Order.objects.prefetch_related("items").select_related("store").filter(order_number=order_number).first()
         )
         if not order or not _phone_matches_order(order.phone, phone):
             return Response(
-                {"detail": "Заказ не найден или телефон не совпадает."},
+                {
+                    "detail": (
+                        "Не удалось найти заказ с указанными данными. "
+                        "Проверьте номер заказа и телефона."
+                    )
+                },
                 status=status.HTTP_404_NOT_FOUND,
             )
         resp = _guest_track_response(request, order, phone=phone, order_number=order_number)
         if resp is None:
             return Response(
-                {"detail": "Заказ не найден или телефон не совпадает."},
+                {
+                    "detail": (
+                        "Не удалось найти заказ с указанными данными. "
+                        "Проверьте номер заказа и телефона."
+                    )
+                },
                 status=status.HTTP_404_NOT_FOUND,
             )
         return resp
@@ -724,16 +767,45 @@ class OrderRateView(APIView):
                 {"detail": "Оценка по этому заказу уже отправлена."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if not order.store_id:
+            return Response(
+                {
+                    "detail": (
+                        "У вас пока нет заказов, по которым можно оставить отзыв о менеджере."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         from apps.stores.models import Manager
 
+        store_managers = list(
+            Manager.objects.filter(store_id=order.store_id, is_active=True).order_by("order", "name")
+        )
+        if not store_managers:
+            return Response(
+                {
+                    "detail": (
+                        "У вас пока нет заказов, по которым можно оставить отзыв о менеджере."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         manager_id = data.get("manager_id")
         manager = None
-        if manager_id:
-            manager = Manager.objects.filter(pk=manager_id, is_active=True).first()
-        if not manager:
+        if len(store_managers) == 1:
+            manager = store_managers[0]
+        elif manager_id:
+            manager = next((m for m in store_managers if str(m.pk) == str(manager_id)), None)
+            if manager is None:
+                return Response(
+                    {"detail": "Менеджер не связан с магазином этого заказа."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
             return Response(
-                {"detail": "Укажите активного менеджера (manager_id)."},
+                {"detail": "Укажите менеджера магазина этого заказа (manager_id)."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

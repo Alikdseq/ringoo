@@ -32,6 +32,12 @@ import { CURRENCY_SYMBOL } from '@/lib/constants';
 import { getApiErrorStatus, getFriendlyErrorMessage } from '@/lib/errors';
 import { LEGAL_ORG } from '@/lib/legal/constants';
 import { isOrderIdParam } from '@/lib/validation/route-params';
+import {
+  deliveryTypeLabel,
+  orderStatusLabel,
+  paymentStatusLabel,
+  paymentTypeLabel,
+} from '@/lib/orders/status-labels';
 
 function formatDate(date: string): string {
   const d = new Date(date);
@@ -39,10 +45,18 @@ function formatDate(date: string): string {
   return d.toLocaleString();
 }
 
-function OrderStatusBadge({ status }: { status: string }): ReactElement {
+function OrderStatusBadge({
+  status,
+  closureResult,
+  deliveryType,
+}: {
+  status: string;
+  closureResult?: string | null;
+  deliveryType?: string | null;
+}): ReactElement {
   return (
     <span className="inline-flex items-center rounded-full bg-brand-soft px-3 py-1 text-xs font-medium text-brand-muted">
-      {status}
+      {orderStatusLabel(status, { closureResult, deliveryType })}
     </span>
   );
 }
@@ -85,7 +99,11 @@ function OrderDetail({
             Оформлен {formatDate(order.created_at)}
           </p>
         </div>
-        <OrderStatusBadge status={order.status} />
+        <OrderStatusBadge
+          status={order.status}
+          closureResult={order.closure_result}
+          deliveryType={order.delivery_type}
+        />
       </div>
 
       <div className="mb-6 grid gap-4 md:grid-cols-2">
@@ -135,7 +153,7 @@ function OrderDetail({
             Доставка
           </div>
           <div className="space-y-1 text-sm text-zinc-600 dark:text-zinc-300">
-            <p>Тип доставки: {order.delivery_type}</p>
+            <p>Способ получения: {deliveryTypeLabel(order.delivery_type)}</p>
             {order.store && <p>Магазин: {order.store}</p>}
           </div>
         </Card>
@@ -146,18 +164,9 @@ function OrderDetail({
             Оплата
           </div>
           <div className="space-y-1 text-sm text-zinc-600 dark:text-zinc-300">
-            <p>Способ оплаты: {order.payment_type}</p>
+            <p>Способ оплаты: {paymentTypeLabel(order.payment_type)}</p>
             {order.payment_status && (
-              <p>
-                Статус оплаты:{' '}
-                {order.payment_status === 'paid'
-                  ? 'Оплачен'
-                  : order.payment_status === 'unpaid'
-                    ? 'Не оплачен'
-                    : order.payment_status === 'refunded'
-                      ? 'Возвращён'
-                      : order.payment_status}
-              </p>
+              <p>Статус оплаты: {paymentStatusLabel(order.payment_status)}</p>
             )}
             {showPay && (
               <div className="pt-3">

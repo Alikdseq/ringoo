@@ -70,6 +70,7 @@ class FixPackAGuestSuccessContractTests(TestCase):
             "delivery_cost": "0",
             "bonus_used": "0",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         return self.api.post("/api/v1/orders/", payload, format="json")
 

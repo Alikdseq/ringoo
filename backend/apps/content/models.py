@@ -14,6 +14,14 @@ def page_gallery_upload_to(instance, filename):
     return f"page-gallery/{timezone.now():%Y/%m}/{filename}"
 
 
+def video_review_upload_to(instance, filename):
+    return f"video-reviews/{timezone.now():%Y/%m}/{filename}"
+
+
+def video_review_poster_upload_to(instance, filename):
+    return f"video-reviews/posters/{timezone.now():%Y/%m}/{filename}"
+
+
 class Tag(models.Model):
     """Тег для статей и новостей."""
 
@@ -315,3 +323,62 @@ class PageGalleryImage(models.Model):
 
     def __str__(self):
         return f"{self.placement} — {self.pk}"
+
+
+class VideoReview(models.Model):
+    """Видеоотзыв для блока на главной (управление через Django Admin)."""
+
+    ALLOWED_VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov")
+    # В пределах типичного DATA_UPLOAD_MAX_MEMORY_SIZE; крупные ролики — через ops/nginx.
+    MAX_VIDEO_BYTES = 10 * 1024 * 1024
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=255, blank=True, verbose_name="Заголовок")
+    author_name = models.CharField(max_length=120, verbose_name="Имя автора")
+    city = models.CharField(max_length=120, blank=True, verbose_name="Город")
+    quote = models.CharField(max_length=500, blank=True, verbose_name="Короткий текст")
+    video = models.FileField(upload_to=video_review_upload_to, verbose_name="Видеофайл")
+    poster = models.ImageField(
+        upload_to=video_review_poster_upload_to,
+        blank=True,
+        null=True,
+        verbose_name="Обложка (poster)",
+    )
+    sort_order = models.PositiveIntegerField(default=0, verbose_name="Порядок")
+    is_active = models.BooleanField(default=True, verbose_name="Активно")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Дата создания")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Дата обновления")
+
+    class Meta:
+        db_table = "content_videoreview"
+        verbose_name = "Видеоотзыв"
+        verbose_name_plural = "Видеоотзывы"
+        ordering = ["sort_order", "-created_at"]
+        indexes = [
+            models.Index(fields=["is_active", "sort_order"], name="content_vr_active_sort_idx"),
+        ]
+
+    def __str__(self):
+        return self.title or f"{self.author_name} — {self.pk}"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        super().clean()
+        f = getattr(self.video, "file", None) or self.video
+        name = getattr(self.video, "name", "") or ""
+        lower = name.lower()
+        if name and not lower.endswith(self.ALLOWED_VIDEO_EXTENSIONS):
+            raise ValidationError(
+                {"video": "Допустимы только видеофайлы: .mp4, .webm, .mov."}
+            )
+        size = getattr(f, "size", None)
+        if size is not None and size > self.MAX_VIDEO_BYTES:
+            raise ValidationError(
+                {
+                    "video": (
+                        f"Размер видео не должен превышать "
+                        f"{self.MAX_VIDEO_BYTES // (1024 * 1024)} МБ."
+                    )
+                }
+            )

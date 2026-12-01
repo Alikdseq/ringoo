@@ -17,7 +17,7 @@ from config.throttling import (
     UserReadRateThrottle,
 )
 
-from .models import Article, News, PageGalleryImage, Review, Tag
+from .models import Article, News, PageGalleryImage, Review, Tag, VideoReview
 from .serializers import (
     ArticleListSerializer,
     ArticleSerializer,
@@ -27,6 +27,7 @@ from .serializers import (
     ReviewCreateSerializer,
     ReviewSerializer,
     TagSerializer,
+    VideoReviewSerializer,
 )
 
 
@@ -199,3 +200,15 @@ class PageGalleryListView(ListAPIView):
         if placement:
             qs = qs.filter(placement=placement)
         return qs.order_by("sort_order", "id")
+
+
+class VideoReviewListView(ListAPIView):
+    """GET /api/v1/content/video-reviews/ — активные видеоотзывы для витрины."""
+
+    permission_classes = (AllowAny,)
+    serializer_class = VideoReviewSerializer
+    pagination_class = None
+    throttle_classes = [AnonReadRateThrottle, UserReadRateThrottle]
+
+    def get_queryset(self):
+        return VideoReview.objects.filter(is_active=True).order_by("sort_order", "-created_at")

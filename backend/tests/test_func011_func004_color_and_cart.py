@@ -79,6 +79,7 @@ class Func011ColorAndCartClearTests(TestCase):
                 "delivery_cost": "0",
                 "bonus_used": "0",
                 "consent_personal_data": True,
+                "consent_offer": True,
             },
             format="json",
         )
@@ -119,6 +120,7 @@ class Func011ColorAndCartClearTests(TestCase):
                 ],
                 "total_amount": "500.00",
                 "consent_personal_data": True,
+                "consent_offer": True,
             },
             format="json",
         )
@@ -137,6 +139,7 @@ class Func011ColorAndCartClearTests(TestCase):
                 "items": [{"product_id": str(self.product.id), "quantity": 1}],
                 "total_amount": "1000.00",
                 "consent_personal_data": True,
+                "consent_offer": True,
             },
             format="json",
         )

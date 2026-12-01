@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Loading } from '@/components/ui/Loading';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
+import { deliveryTypeLabel, paymentTypeLabel } from '@/lib/orders/status-labels';
 
 function OrderInfo({ order }: { order: Order }): ReactElement {
   return (
@@ -59,7 +60,8 @@ function OrderInfo({ order }: { order: Order }): ReactElement {
         <div className="border-t border-dashed border-zinc-200 pt-3 text-sm dark:border-zinc-800">
           <p className="mb-1 font-medium text-zinc-900 dark:text-zinc-50">Доставка и оплата</p>
           <p className="text-zinc-600 dark:text-zinc-300">
-            Доставка: {order.delivery_type}. Оплата: {order.payment_type}.
+            Способ получения: {deliveryTypeLabel(order.delivery_type)}. Оплата:{' '}
+            {paymentTypeLabel(order.payment_type)}.
           </p>
         </div>
 

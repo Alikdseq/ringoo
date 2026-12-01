@@ -54,6 +54,7 @@ class Func003PriceConsistencyTests(TestCase):
             ],
             "total_amount": client_price,
             "consent_personal_data": True,
+            "consent_offer": True,
             "accept_price_changes": accept,
         }
 

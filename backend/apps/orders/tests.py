@@ -105,6 +105,7 @@ class TestOrderCreateSerializer(TestCase):
             "items": [],
             "total_amount": Decimal("0"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertFalse(s.is_valid())
@@ -122,6 +123,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertFalse(s.is_valid())
@@ -142,6 +144,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("2.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertTrue(s.is_valid(), s.errors)
@@ -160,6 +163,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertTrue(s.is_valid(), s.errors)
@@ -177,6 +181,7 @@ class TestOrderCreateSerializer(TestCase):
             "total_amount": Decimal("100.00"),
             "bonus_used": Decimal("-10"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertFalse(s.is_valid())
@@ -199,6 +204,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertFalse(s.is_valid())
@@ -215,6 +221,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertFalse(s.is_valid())
@@ -234,6 +241,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertFalse(s.is_valid())
@@ -261,6 +269,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertTrue(s.is_valid(), s.errors)
@@ -277,6 +286,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertFalse(s.is_valid())
@@ -295,6 +305,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertTrue(s.is_valid(), s.errors)
@@ -311,6 +322,7 @@ class TestOrderCreateSerializer(TestCase):
             ],
             "total_amount": Decimal("100.00"),
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
         self.assertFalse(s.is_valid())
@@ -429,6 +441,7 @@ class TestOrderListCreateViewAPI(TransactionTestCase):
             ],
             "total_amount": "200.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 201)
@@ -461,6 +474,7 @@ class TestOrderListCreateViewAPI(TransactionTestCase):
             ],
             "total_amount": "200.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 400)
@@ -490,6 +504,7 @@ class TestOrderListCreateViewAPI(TransactionTestCase):
             ],
             "total_amount": "100.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 400)
@@ -509,6 +524,7 @@ class TestOrderListCreateViewAPI(TransactionTestCase):
             ],
             "total_amount": "500.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 400)
@@ -529,6 +545,7 @@ class TestOrderListCreateViewAPI(TransactionTestCase):
             ],
             "total_amount": "3.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 201, response.json())
@@ -549,6 +566,7 @@ class TestOrderListCreateViewAPI(TransactionTestCase):
             ],
             "total_amount": "100.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 400)
@@ -569,6 +587,7 @@ class TestOrderListCreateViewAPI(TransactionTestCase):
             ],
             "total_amount": "500.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 400)
@@ -604,6 +623,7 @@ class TestOrderListCreateViewAPI(TransactionTestCase):
             ],
             "total_amount": "150.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 400)

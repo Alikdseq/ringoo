@@ -104,6 +104,15 @@ function buildAllowedDevOrigins(): string[] {
   return [...hosts];
 }
 
+/** Локальный backend отдаёт MP4 по http — без media-src браузер падает на default-src 'self'. */
+function cspMediaSrc(): string {
+  const base = "media-src 'self' blob:";
+  if (!isRelaxedLocalCsp()) {
+    return base;
+  }
+  return `${base} http: ${devApiHttpOrigins().join(" ")}`;
+}
+
 /** CSP собирается при старте сервера (учитывает env из Docker/.env.local). */
 function buildContentSecurityPolicy(): string {
   return [
@@ -111,6 +120,7 @@ function buildContentSecurityPolicy(): string {
     `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${YANDEX_MAPS_SCRIPT} ${YANDEX_MAPS_STATIC}`,
     `style-src 'self' 'unsafe-inline' ${YANDEX_MAPS_STATIC}`,
     cspImgSrc(),
+    cspMediaSrc(),
     `font-src 'self' data: ${YANDEX_MAPS_STATIC}`,
     `connect-src ${cspConnectSrc()} ${YANDEX_MAPS_CONNECT}`,
     "worker-src 'self' blob:",

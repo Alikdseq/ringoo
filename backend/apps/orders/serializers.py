@@ -128,12 +128,12 @@ class ManagerRatingSerializer(serializers.ModelSerializer):
 
 
 class ManagerRatingCreateSerializer(serializers.Serializer):
-    """Отправка оценки: order_id/order_number+phone, manager_id (конкретный менеджер), rating, comment."""
+    """Отправка оценки: order_id/order_number+phone, optional manager_id (только магазина заказа)."""
 
     order_number = serializers.CharField(required=False, allow_blank=True)
     phone = serializers.CharField(required=False, allow_blank=True)
     order_id = serializers.UUIDField(required=False)
-    manager_id = serializers.UUIDField(required=True)
+    manager_id = serializers.UUIDField(required=False, allow_null=True)
     rating = serializers.IntegerField(min_value=1, max_value=5)
     comment = serializers.CharField(required=False, allow_blank=True, max_length=2000)
 
@@ -184,6 +184,7 @@ class OrderCreateSerializer(serializers.Serializer):
     bonus_used = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"), default=Decimal("0"))
     comment = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
     consent_personal_data = serializers.BooleanField(required=True)
+    consent_offer = serializers.BooleanField(required=True)
     consent_marketing = serializers.BooleanField(required=False, default=False)
     # FUNC-003: явное подтверждение актуальных серверных цен после предупреждения.
     accept_price_changes = serializers.BooleanField(required=False, default=False)
@@ -191,6 +192,11 @@ class OrderCreateSerializer(serializers.Serializer):
     def validate_consent_personal_data(self, value):
         if not value:
             raise serializers.ValidationError("Необходимо согласие на обработку персональных данных.")
+        return value
+
+    def validate_consent_offer(self, value):
+        if not value:
+            raise serializers.ValidationError("Необходимо принять условия публичной оферты.")
         return value
 
     def validate_delivery_address(self, value):

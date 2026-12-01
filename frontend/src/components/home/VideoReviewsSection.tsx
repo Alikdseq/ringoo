@@ -1,54 +1,35 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { cn } from '@/lib/theme/utils';
 import { HOME_SECTION_CLASS, HOME_SECTION_INNER_CLASS } from '@/lib/theme/spacing';
+import { getVideoReviews } from '@/lib/api/services/videoReviews.service';
 
-type VideoReview = {
+type VideoReviewItem = {
   id: string;
   name: string;
   city: string;
   quote: string;
-  /** URL на видео (mp4/webm). Можно положить файлы в /frontend/public/otzivi/... */
-  src?: string | null;
+  src: string | null;
+  poster: string | null;
 };
 
-const REVIEW_VIDEO_1 = '/otzivi/отзыв1.MP4';
-
-const MOCK_VIDEO_REVIEWS: VideoReview[] = [
+/** Legacy public asset until admin uploads replace the feed. */
+const LEGACY_FALLBACK: VideoReviewItem[] = [
   {
-    id: 'vr-1',
+    id: 'legacy-vr-1',
     name: 'Покупатель',
     city: 'Ringoo',
     quote: 'Реальный отзыв из магазина — смотрите видео.',
-    src: REVIEW_VIDEO_1,
+    src: '/otzivi/%D0%BE%D1%82%D0%B7%D1%8B%D0%B21.MP4',
+    poster: null,
   },
-  {
-    id: 'vr-2',
-    name: 'Диана',
-    city: 'Беслан',
-    quote: 'Взяла в рассрочку — оформили за минуты.',
-    src: null,
-  },
-  { id: 'vr-3', name: 'Тимур', city: 'Моздок', quote: 'Товар как новый, всё честно.', src: null },
-  {
-    id: 'vr-4',
-    name: 'Зарина',
-    city: 'Владикавказ',
-    quote: 'Забрала в магазине в тот же день.',
-    src: null,
-  },
-  { id: 'vr-5', name: 'Руслан', city: 'Беслан', quote: 'Рекомендую Ringoo.', src: null },
 ];
 
-/**
- * Кириллица в публичных URL → percent-encode каждый сегмент пути.
- * Без этого iOS Safari может не загрузить видео.
- */
 function encodePublicAssetUrl(src: string): string {
   if (!src.startsWith('/')) return src;
   return src
@@ -58,8 +39,7 @@ function encodePublicAssetUrl(src: string): string {
 }
 
 interface VideoCardProps {
-  item: VideoReview & { src: string | null };
-  /** Полная высота для reels (mobile) */
+  item: VideoReviewItem;
   reelMode?: boolean;
   isPlaying: boolean;
   isMuted: boolean;
@@ -88,13 +68,29 @@ function VideoCard({
     [item.id, registerRef]
   );
 
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = isMuted;
+  }, [isMuted]);
+
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
     if (!el || !hasVideo) return;
     if (el.paused) {
+      // Первый запуск — со звуком после жеста пользователя.
+      el.muted = false;
+      onMutedChange(false);
       const p = el.play();
       if (p && typeof p.then === 'function') {
-        p.then(() => onPlayingChange(true)).catch(() => onPlayingChange(false));
+        p.then(() => onPlayingChange(true)).catch(() => {
+          // Браузер всё ещё блокирует звук — пробуем muted, затем кнопка звука.
+          el.muted = true;
+          onMutedChange(true);
+          el.play()
+            .then(() => onPlayingChange(true))
+            .catch(() => onPlayingChange(false));
+        });
       } else {
         onPlayingChange(true);
       }
@@ -102,7 +98,7 @@ function VideoCard({
       el.pause();
       onPlayingChange(false);
     }
-  }, [hasVideo, onPlayingChange]);
+  }, [hasVideo, onMutedChange, onPlayingChange]);
 
   const toggleMute = useCallback(
     (e: React.MouseEvent | React.PointerEvent) => {
@@ -118,7 +114,7 @@ function VideoCard({
   return (
     <Card
       className={cn(
-        'shrink-0 overflow-hidden rounded-[28px] border border-border bg-white p-0',
+        'group/video shrink-0 overflow-hidden rounded-[28px] border border-border bg-white p-0',
         reelMode ? 'snap-start w-full' : 'w-[280px]'
       )}
       data-reel-item={reelMode ? 'true' : undefined}
@@ -126,7 +122,7 @@ function VideoCard({
     >
       <div
         className={cn(
-          'relative w-full bg-zinc-100',
+          'relative w-full overflow-hidden bg-zinc-900',
           reelMode ? 'h-[calc(100dvh-220px)]' : 'aspect-[9/16]'
         )}
       >
@@ -134,25 +130,35 @@ function VideoCard({
           <video
             ref={handleRef}
             src={item.src}
+            poster={item.poster || undefined}
             className="h-full w-full object-cover"
             playsInline
             {...({ 'webkit-playsinline': '', 'x5-playsinline': '' } as Record<string, string>)}
-            preload="none"
+            preload="metadata"
             muted={isMuted}
             loop
             controls={false}
             controlsList="nodownload noplaybackrate"
             disablePictureInPicture
+            onLoadedMetadata={e => {
+              // Без poster: декодируем первый кадр (metadata), не запуская playback.
+              const v = e.currentTarget;
+              if (!item.poster && v.paused && v.currentTime === 0) {
+                try {
+                  v.currentTime = 0.001;
+                } catch {
+                  /* ignore seek errors on some codecs */
+                }
+              }
+            }}
             onPlay={() => onPlayingChange(true)}
             onPause={() => onPlayingChange(false)}
             onEnded={() => onPlayingChange(false)}
-            onClick={togglePlay}
           />
         ) : (
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(34,197,94,0.20),transparent_45%),linear-gradient(180deg,#fafafa,#f4f4f5)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(34,197,94,0.20),transparent_45%),linear-gradient(180deg,#18181b,#27272a)]" />
         )}
 
-        {/* Прозрачный layer для тапа */}
         <button
           type="button"
           onClick={togglePlay}
@@ -166,11 +172,7 @@ function VideoCard({
             className={cn(
               'inline-flex h-14 w-14 items-center justify-center rounded-full',
               'bg-white/90 shadow-sm backdrop-blur transition-opacity',
-              hasVideo
-                ? isPlaying
-                  ? 'opacity-0 group-hover/video:opacity-100'
-                  : 'opacity-100'
-                : 'opacity-75'
+              hasVideo ? (isPlaying ? 'opacity-0 group-hover/video:opacity-100' : 'opacity-100') : 'opacity-75'
             )}
           >
             {isPlaying ? (
@@ -185,7 +187,7 @@ function VideoCard({
           <button
             type="button"
             onClick={toggleMute}
-            className="absolute right-3 top-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white shadow-sm backdrop-blur transition-colors hover:bg-black/70"
+            className="absolute right-3 top-3 z-10 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white shadow-sm backdrop-blur transition-colors hover:bg-black/70"
             aria-label={isMuted ? 'Включить звук' : 'Выключить звук'}
           >
             {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
@@ -203,9 +205,9 @@ function VideoCard({
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/60 to-transparent" />
             <div className="pointer-events-none absolute bottom-0 left-0 right-0 p-5 text-white">
               <p className="text-sm font-semibold">
-                {item.name} <span className="text-white/80">· {item.city}</span>
+                {item.name} {item.city ? <span className="text-white/80">· {item.city}</span> : null}
               </p>
-              <p className="mt-1 text-sm text-white/85">{item.quote}</p>
+              {item.quote ? <p className="mt-1 text-sm text-white/85">{item.quote}</p> : null}
             </div>
           </>
         )}
@@ -214,9 +216,9 @@ function VideoCard({
       {!reelMode && (
         <div className="space-y-1 px-6 py-5">
           <p className="text-sm font-semibold text-foreground">
-            {item.name} <span className="text-foreground-muted">· {item.city}</span>
+            {item.name} {item.city ? <span className="text-foreground-muted">· {item.city}</span> : null}
           </p>
-          <p className="text-sm text-foreground-muted line-clamp-2">{item.quote}</p>
+          {item.quote ? <p className="line-clamp-2 text-sm text-foreground-muted">{item.quote}</p> : null}
         </div>
       )}
     </Card>
@@ -228,21 +230,40 @@ export function VideoReviewsSection() {
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [mutedMap, setMutedMap] = useState<Record<string, boolean>>({});
+  const [viewport, setViewport] = useState<'mobile' | 'desktop'>('desktop');
 
-  const items = useMemo(
-    () =>
-      MOCK_VIDEO_REVIEWS.map(item => ({
-        ...item,
-        src: item.src ? encodePublicAssetUrl(item.src) : null,
-      })),
-    []
-  );
+  const { data: apiRows = [] } = useQuery({
+    queryKey: ['content', 'video-reviews'],
+    queryFn: getVideoReviews,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 640px)');
+    const apply = () => setViewport(mq.matches ? 'desktop' : 'mobile');
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
+
+  const items = useMemo<VideoReviewItem[]>(() => {
+    if (apiRows.length) {
+      return apiRows.map(row => ({
+        id: row.id,
+        name: row.author_name || row.title || 'Покупатель',
+        city: row.city || '',
+        quote: row.quote || row.title || '',
+        src: row.video_url ? encodePublicAssetUrl(row.video_url) : null,
+        poster: row.poster_url ? encodePublicAssetUrl(row.poster_url) : null,
+      }));
+    }
+    return LEGACY_FALLBACK;
+  }, [apiRows]);
 
   const registerRef = useCallback((id: string, el: HTMLVideoElement | null) => {
     videoRefs.current[id] = el;
   }, []);
 
-  /** Только одно видео играет одновременно. */
   useEffect(() => {
     Object.entries(videoRefs.current).forEach(([id, el]) => {
       if (!el || id === playingId) return;
@@ -290,52 +311,43 @@ export function VideoReviewsSection() {
               Коротко. По делу. Реальные люди — реальная техника.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/stores"
-              className="text-sm font-medium text-brand hover:underline sm:text-base"
+          <div className="hidden items-center gap-1 sm:flex">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-10 w-10 rounded-full px-0"
+              onClick={() => scroll('left')}
+              aria-label="Назад"
             >
-              Смотреть все
-            </Link>
-            <div className="hidden items-center gap-1 sm:flex">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="h-10 w-10 rounded-full px-0"
-                onClick={() => scroll('left')}
-                aria-label="Назад"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="h-10 w-10 rounded-full px-0"
-                onClick={() => scroll('right')}
-                aria-label="Вперёд"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-10 w-10 rounded-full px-0"
+              onClick={() => scroll('right')}
+              aria-label="Вперёд"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
           </div>
         </div>
 
-        {/* Mobile reels: вертикальный свайп */}
-        <div
-          className={cn(
-            'sm:hidden',
-            'h-[calc(100dvh-220px)] overflow-y-auto pr-1',
-            'snap-y snap-mandatory',
-            '[-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
-          )}
-          aria-label="Видеоотзывы (Reels)"
-        >
-          <div className="space-y-4">
-            {items.map(item => (
-              <div key={item.id} className="group/video">
+        {viewport === 'mobile' ? (
+          <div
+            className={cn(
+              'h-[calc(100dvh-220px)] overflow-y-auto pr-1',
+              'snap-y snap-mandatory',
+              '[-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+            )}
+            aria-label="Видеоотзывы (Reels)"
+          >
+            <div className="space-y-4">
+              {items.map(item => (
                 <VideoCard
+                  key={`m-${item.id}`}
                   item={item}
                   reelMode
                   isPlaying={playingId === item.id}
@@ -344,20 +356,18 @@ export function VideoReviewsSection() {
                   onMutedChange={setIsMuted(item.id)}
                   registerRef={registerRef}
                 />
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-
-        {/* Desktop carousel: горизонтальный */}
-        <div
-          ref={scrollRef}
-          className="hidden gap-5 overflow-x-auto scroll-smooth pb-3 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex"
-          aria-label="Видеоотзывы"
-        >
-          {items.map(item => (
-            <div key={item.id} className="group/video">
+        ) : (
+          <div
+            ref={scrollRef}
+            className="flex gap-5 overflow-x-auto scroll-smooth pb-3 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            aria-label="Видеоотзывы"
+          >
+            {items.map(item => (
               <VideoCard
+                key={`d-${item.id}`}
                 item={item}
                 isPlaying={playingId === item.id}
                 isMuted={mutedMap[item.id] ?? true}
@@ -365,9 +375,9 @@ export function VideoReviewsSection() {
                 onMutedChange={setIsMuted(item.id)}
                 registerRef={registerRef}
               />
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );

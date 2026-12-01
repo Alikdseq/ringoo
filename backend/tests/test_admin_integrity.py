@@ -134,6 +134,7 @@ class TestAdminIntegrityChains(TestCase):
                 "items": [{"product_id": str(product.id), "quantity": 1, "price": "1.00"}],
                 "total_amount": "1.00",
                 "consent_personal_data": True,
+                "consent_offer": True,
             },
             format="json",
         )

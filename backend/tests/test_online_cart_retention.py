@@ -81,6 +81,7 @@ class OnlineCartRetentionTests(TestCase):
             "delivery_cost": "0",
             "bonus_used": "0",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
 
     def _create_online_order_with_cart(self):

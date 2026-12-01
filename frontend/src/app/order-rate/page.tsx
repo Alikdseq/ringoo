@@ -47,18 +47,24 @@ function OrderRateContent() {
   });
 
   const managersByStore = useMemo(() => {
+    const preselected = managerIdFromUrl
+      ? managers.find(m => m.id === managerIdFromUrl)
+      : null;
+    const scoped = preselected
+      ? managers.filter(m => m.store.id === preselected.store.id)
+      : managers;
     const map = new Map<string, typeof managers>();
-    for (const m of managers) {
+    for (const m of scoped) {
       const key = m.store.id;
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(m);
     }
-    return Array.from(map.entries()).map(([storeId, list]) => ({
+    return Array.from(map.entries()).map(([, list]) => ({
       storeName: list[0]!.store.name,
       storeCity: list[0]!.store.city,
       managers: list,
     }));
-  }, [managers]);
+  }, [managers, managerIdFromUrl]);
 
   const useOrderId = Boolean(orderIdFromUrl && isAuthenticated);
 

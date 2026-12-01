@@ -317,7 +317,8 @@ REST_FRAMEWORK = {
         "user_read": "2000/hour",
         "order_create": "20/hour",  # создание заказа (авторизованный)
         "order_create_anon": "10/hour",  # создание заказа (гость по IP)
-        "order_track": "5/minute",  # отслеживание заказа по номеру+телефону (гость)
+        "order_track": "5/minute",  # отслеживание заказа по номеру+телефону (по IP)
+        "order_track_number": "10/hour",  # доп. лимит на один order_number (+ IP)
         "order_rate": "30/hour",  # оценка заказа (гость)
         "auth_login": "5/minute",  # вход по паролю (anon, по IP)
         "auth_register": "5/hour",  # регистрация (anon, по IP)

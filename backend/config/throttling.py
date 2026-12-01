@@ -10,7 +10,7 @@ import ipaddress
 from django.core.exceptions import ImproperlyConfigured
 
 from rest_framework.settings import api_settings
-from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
+from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle, UserRateThrottle
 
 
 class DynamicThrottleRatesMixin:
@@ -77,10 +77,47 @@ class OrderCreateAnonRateThrottle(DynamicThrottleRatesMixin, AnonRateThrottle):
     scope = "order_create_anon"
 
 
-class OrderTrackAnonThrottle(DynamicThrottleRatesMixin, AnonRateThrottle):
-    """Лимит запросов отслеживания заказа (номер + телефон)."""
+def _extract_order_number(request) -> str:
+    raw = ""
+    if hasattr(request, "query_params"):
+        raw = (request.query_params.get("order_number") or "").strip()
+    if not raw:
+        data = getattr(request, "data", None) or {}
+        try:
+            raw = str(data.get("order_number") or "").strip()
+        except Exception:
+            raw = ""
+    return raw[:64]
+
+
+class OrderTrackAnonThrottle(DynamicThrottleRatesMixin, SimpleRateThrottle):
+    """
+    Лимит отслеживания заказа: по IP для всех (включая authenticated),
+    чтобы авторизованный пользователь не обходил anon-лимит.
+    """
 
     scope = "order_track"
+
+    def get_cache_key(self, request, view):
+        if self.rate is None:
+            return None
+        ident = self.get_ident(request) or "unknown"
+        return self.cache_format % {"scope": self.scope, "ident": ident}
+
+
+class OrderTrackByNumberThrottle(DynamicThrottleRatesMixin, SimpleRateThrottle):
+    """Доп. лимит на один номер заказа (защита от перебора телефонов)."""
+
+    scope = "order_track_number"
+
+    def get_cache_key(self, request, view):
+        if self.rate is None:
+            return None
+        order_number = _extract_order_number(request)
+        if not order_number:
+            return None
+        ident = f"{self.get_ident(request) or 'unknown'}:{order_number}"
+        return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
 class OrderRateAnonThrottle(DynamicThrottleRatesMixin, AnonRateThrottle):

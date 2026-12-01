@@ -8,7 +8,6 @@ import { useCart, useRemoveCartItem, useUpdateCartItem } from '@/lib/hooks/useCa
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Loading';
-import { PlaceholderBlock } from '@/components/ui/PlaceholderBlock';
 import { FreeDeliveryHighlight } from '@/components/ui/FreeDeliveryBadge';
 import { CartItem } from '@/components/features/cart/CartItem';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
@@ -175,12 +174,6 @@ export default function CartPage() {
         </aside>
       </div>
 
-      <div className="mt-8 grid gap-4">
-        <PlaceholderBlock
-          title="Блок: Рекомендованные товары к покупке"
-          note="Тут будет кросс-сейл на основе корзины."
-        />
-      </div>
     </PageContainer>
   );
 }

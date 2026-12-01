@@ -103,6 +103,7 @@ class PaymentForgerySecurityTests(TestCase):
                 "total_amount": "1.00",
                 "delivery_cost": "999.00",
                 "consent_personal_data": True,
+                "consent_offer": True,
                 "status": "confirmed",
                 "paid": True,
                 "is_paid": True,

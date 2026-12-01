@@ -25,7 +25,6 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Loading } from '@/components/ui/Loading';
-import { PlaceholderBlock } from '@/components/ui/PlaceholderBlock';
 import { FreeDeliveryBadge } from '@/components/ui/FreeDeliveryBadge';
 import { StoreSelector } from '@/components/features/stores/StoreSelector';
 import { AddressAutocomplete } from '@/components/features/maps/AddressAutocomplete';
@@ -39,6 +38,7 @@ import { getAddresses } from '@/lib/api/services/addresses.service';
 import { mergeCheckoutFromUser } from '@/lib/user-profile-form';
 import { ConsentCheckboxes } from '@/components/legal/ConsentCheckboxes';
 import { PageContainer } from '@/components/layout/PageContainer';
+import { paymentTypeLabel } from '@/lib/orders/status-labels';
 import type { Order } from '@/types';
 
 type DeliveryType = 'pickup' | 'delivery';
@@ -115,7 +115,7 @@ interface PaymentErrors {
   paymentType?: string;
 }
 
-const STEPS = ['Корзина', 'Доставка', 'Оплата', 'Подтверждение'] as const;
+const STEPS = ['Корзина', 'Способ получения', 'Оплата', 'Подтверждение'] as const;
 
 export default function CheckoutPage() {
   const [currentStep, setCurrentStep] = useState(0);
@@ -500,6 +500,7 @@ export default function CheckoutPage() {
       bonus_used: '0',
       comment: delivery.comment.trim() || null,
       consent_personal_data: true,
+      consent_offer: true,
       consent_marketing: consentNewsletter,
       accept_price_changes: acceptPriceChanges,
     };
@@ -717,7 +718,7 @@ export default function CheckoutPage() {
             <Card className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
-                  Шаг 2. Доставка
+                  Шаг 2. Способ получения
                 </h2>
                 <FreeDeliveryBadge size="sm" />
               </div>
@@ -782,10 +783,10 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              {/* Тип доставки */}
+              {/* Способ получения */}
               <div>
                 <label className="mb-2 block text-sm text-zinc-600 dark:text-zinc-400">
-                  Тип доставки
+                  Способ получения
                 </label>
                 <div className="flex flex-wrap gap-2 text-sm">
                   <button
@@ -956,8 +957,8 @@ export default function CheckoutPage() {
               </h2>
               <div className="space-y-3 text-sm text-zinc-700 dark:text-zinc-300">
                 <p>
-                  Проверьте данные перед подтверждением. После нажатия кнопки заказ будет отправлен
-                  в обработку.
+                  Проверьте данные перед подтверждением. После нажатия кнопки «Подтвердить заказ» он
+                  будет отправлен в обработку.
                 </p>
                 <ul className="space-y-1">
                   <li>
@@ -965,8 +966,8 @@ export default function CheckoutPage() {
                     {delivery.phone || 'телефон не указан'}
                   </li>
                   <li>
-                    <span className="font-medium">Доставка:</span>{' '}
-                    {delivery.deliveryType === 'pickup' ? 'самовывоз' : 'доставка'}
+                    <span className="font-medium">Способ получения:</span>{' '}
+                    {delivery.deliveryType === 'pickup' ? 'Самовывоз' : 'Доставка'}
                   </li>
                   <li>
                     <span className="font-medium">Адрес / магазин:</span>{' '}
@@ -976,7 +977,7 @@ export default function CheckoutPage() {
                   </li>
                   <li>
                     <span className="font-medium">Оплата:</span>{' '}
-                    {payment.paymentType ?? 'не выбрана'}
+                    {paymentTypeLabel(payment.paymentType)}
                   </li>
                 </ul>
                 <ConsentCheckboxes
@@ -1073,10 +1074,6 @@ export default function CheckoutPage() {
             )}
           </div>
 
-          <PlaceholderBlock
-            title="Блок: Дополнительные условия checkout"
-            note="Тут будут: рассрочка, подтверждение заказа по SMS и юридические уточнения."
-          />
         </aside>
       </div>
 

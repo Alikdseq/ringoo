@@ -70,6 +70,7 @@ class Sec005OrderIdempotencyIsolationTests(TestCase):
             "delivery_cost": "0",
             "bonus_used": "0",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
 
     def test_same_user_same_key_returns_same_order(self):

@@ -72,6 +72,6 @@ describe('CartPage', () => {
 
     expect(screen.getByText('Корзина')).toBeInTheDocument();
     expect(screen.getByText('Тестовый товар')).toBeInTheDocument();
-    expect(screen.getAllByText(/2000\.00/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/2[\s\u00a0]?000/).length).toBeGreaterThan(0);
   });
 });

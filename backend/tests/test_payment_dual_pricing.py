@@ -74,6 +74,7 @@ class DualPricingOrderCreateTests(TestCase):
             ],
             "total_amount": client_total,
             "consent_personal_data": True,
+            "consent_offer": True,
         }
 
     def test_cash_total(self):

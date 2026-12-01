@@ -56,6 +56,7 @@ class BankTransferDisabledTests(TestCase):
                 ],
                 "total_amount": "100.00",
                 "consent_personal_data": True,
+                "consent_offer": True,
             },
             format="json",
         )

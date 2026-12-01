@@ -4,7 +4,7 @@
 
 from django.contrib import admin
 
-from .models import Article, News, PageGalleryImage, Review, Tag
+from .models import Article, News, PageGalleryImage, Review, Tag, VideoReview
 
 
 @admin.register(Tag)
@@ -80,3 +80,39 @@ class ReviewAdmin(admin.ModelAdmin):
     raw_id_fields = ("product", "user")
     readonly_fields = ("id", "created_at", "updated_at")
     date_hierarchy = "created_at"
+
+
+@admin.register(VideoReview)
+class VideoReviewAdmin(admin.ModelAdmin):
+    list_display = (
+        "author_name",
+        "city",
+        "title",
+        "sort_order",
+        "is_active",
+        "created_at",
+    )
+    list_filter = ("is_active", "created_at")
+    search_fields = ("author_name", "city", "title", "quote")
+    readonly_fields = ("id", "created_at", "updated_at")
+    ordering = ("sort_order", "-created_at")
+
+    def save_model(self, request, obj, form, change):
+        # Гарантируем clean() (расширение/размер) до записи файла.
+        obj.full_clean()
+        super().save_model(request, obj, form, change)
+
+    def delete_model(self, request, obj):
+        video_name = obj.video.name if obj.video else ""
+        poster_name = obj.poster.name if obj.poster else ""
+        video_storage = obj.video.storage if obj.video else None
+        poster_storage = obj.poster.storage if obj.poster else None
+        super().delete_model(request, obj)
+        if video_storage and video_name:
+            video_storage.delete(video_name)
+        if poster_storage and poster_name:
+            poster_storage.delete(poster_name)
+
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            self.delete_model(request, obj)

@@ -156,7 +156,8 @@ function ManagerCard({
     reviewTitle =
       'Войдите в аккаунт, с которого оформляли заказ в этом магазине — тогда сможете оставить отзыв.';
   } else if (!ordersLoading && fromStore.length === 0) {
-    reviewTitle = 'Оставить отзыв можно после заказа в этом магазине.';
+    reviewTitle =
+      'У вас пока нет заказов, по которым можно оставить отзыв о менеджере';
   } else if (!ordersLoading && fromStore.length > 0 && !canRate) {
     reviewTitle = 'Заказы в этом магазине уже оценены.';
   }

@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { Clipboard, Loader2, PackageSearch, Phone, RefreshCcw, Truck, XCircle } from 'lucide-react';
@@ -11,6 +11,7 @@ import {
   cancelOrder,
   checkOrderStatus,
   confirmGuestAccessRecovery,
+  getOrders,
   reorderOrder,
   requestGuestAccessRecovery,
 } from '@/lib/api/services/orders.service';
@@ -22,10 +23,17 @@ import { getStoreDetail } from '@/lib/api/services/stores.service';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { copyToClipboard } from '@/lib/clipboard';
 import { getFriendlyErrorMessage } from '@/lib/errors';
+import {
+  deliveryTypeLabel,
+  orderStatusLabel,
+  paymentTypeLabel,
+} from '@/lib/orders/status-labels';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { cn } from '@/lib/theme/utils';
+
+type TrackedOrder = Order & { guest_token_required?: boolean };
 
 function normalizePhoneForApi(raw: string): string {
   const digits = (raw || '').replace(/\D+/g, '');
@@ -38,40 +46,23 @@ function normalizePhoneForApi(raw: string): string {
   return `+${d}`;
 }
 
-function friendlyStatus(
+function statusTone(
   status: string,
-  opts?: { closureResult?: string | null; deliveryType?: string | null }
-): {
-  label: string;
-  tone: 'muted' | 'info' | 'warn' | 'ok' | 'danger';
-} {
+  opts?: { closureResult?: string | null }
+): 'muted' | 'info' | 'warn' | 'ok' | 'danger' {
   const code =
     status === 'closed'
       ? opts?.closureResult || status
-      : status === 'confirmed'
+      : status === 'confirmed' || status === 'in_progress'
         ? 'processing'
-        : status === 'in_progress'
-          ? 'processing'
-          : status === 'completed'
-            ? 'completed'
-            : status;
-  switch (code) {
-    case 'new':
-      return { label: 'Новый заказ', tone: 'muted' };
-    case 'processing':
-      return { label: 'В обработке', tone: 'info' };
-    case 'ready':
-      return {
-        label: opts?.deliveryType === 'delivery' ? 'Готов к отправке' : 'Готов к выдаче',
-        tone: 'warn',
-      };
-    case 'completed':
-      return { label: 'Получен', tone: 'ok' };
-    case 'cancelled':
-      return { label: 'Отменён', tone: 'danger' };
-    default:
-      return { label: status, tone: 'muted' };
-  }
+        : status === 'completed'
+          ? 'completed'
+          : status;
+  if (code === 'cancelled') return 'danger';
+  if (code === 'completed') return 'ok';
+  if (code === 'ready') return 'warn';
+  if (code === 'processing') return 'info';
+  return 'muted';
 }
 
 function StatusBadge({
@@ -83,20 +74,21 @@ function StatusBadge({
   closureResult?: string | null;
   deliveryType?: string | null;
 }) {
-  const s = friendlyStatus(status, { closureResult, deliveryType });
+  const tone = statusTone(status, { closureResult });
+  const label = orderStatusLabel(status, { closureResult, deliveryType });
   const cls =
-    s.tone === 'ok'
+    tone === 'ok'
       ? 'bg-emerald-50 text-emerald-700'
-      : s.tone === 'danger'
+      : tone === 'danger'
         ? 'bg-red-50 text-red-700'
-        : s.tone === 'warn'
+        : tone === 'warn'
           ? 'bg-amber-50 text-amber-700'
-          : s.tone === 'info'
+          : tone === 'info'
             ? 'bg-sky-50 text-sky-700'
             : 'bg-zinc-100 text-zinc-700';
   return (
     <span className={cn('inline-flex rounded-full px-3 py-1 text-xs font-semibold', cls)}>
-      {s.label}
+      {label}
     </span>
   );
 }
@@ -113,10 +105,10 @@ function StatusProgress({
   if (status === 'cancelled' || closureResult === 'cancelled') return null;
   const readyLabel = deliveryType === 'delivery' ? 'К отправке' : 'К выдаче';
   const steps: { key: string; label: string }[] = [
-    { key: 'new', label: 'Оформлен' },
-    { key: 'processing', label: 'В обработке' },
+    { key: 'new', label: 'Принят' },
+    { key: 'processing', label: 'Готовим' },
     { key: 'ready', label: readyLabel },
-    { key: 'completed', label: 'Получен' },
+    { key: 'completed', label: 'Выполнен' },
   ];
   const normalized =
     status === 'closed' && closureResult === 'completed'
@@ -185,8 +177,9 @@ function formatAddress(addr: Record<string, unknown> | null | undefined): string
 }
 
 function OrderStatusInner() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, isLoading: authLoading } = useAuth();
   const searchParams = useSearchParams();
+  const router = useRouter();
 
   const [orderNumber, setOrderNumber] = useState('');
   const [phone, setPhone] = useState('');
@@ -195,9 +188,37 @@ function OrderStatusInner() {
   const [recoverMsg, setRecoverMsg] = useState('');
   const [recoverError, setRecoverError] = useState('');
   const [tokenRequired, setTokenRequired] = useState(false);
-  const [order, setOrder] = useState<Order | null>(null);
+  const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const [authRedirecting, setAuthRedirecting] = useState(false);
+
+  // Авторизованный покупатель — в личный кабинет / карточку своего заказа.
+  useEffect(() => {
+    if (authLoading || !isAuthenticated) return;
+    let cancelled = false;
+    setAuthRedirecting(true);
+    (async () => {
+      const on = (searchParams.get('order_number') || '').trim();
+      if (on) {
+        try {
+          const page = await getOrders({ page_size: 50 });
+          const match = page.results.find(o => o.order_number === on);
+          if (!cancelled && match) {
+            router.replace(`/orders/${match.id}`);
+            return;
+          }
+        } catch {
+          /* fall through to list */
+        }
+      }
+      if (!cancelled) router.replace('/orders');
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, isAuthenticated, router, searchParams]);
 
   useEffect(() => {
     if (!isAuthenticated || !user?.phone?.trim()) return;
@@ -259,10 +280,12 @@ function OrderStatusInner() {
     },
     retry: false,
     onSuccess: data => {
-      const limited = Boolean((data as Order & { guest_token_required?: boolean }).guest_token_required);
+      const tracked = data as TrackedOrder;
+      const limited = Boolean(tracked.guest_token_required);
       setTokenRequired(limited);
-      setOrder(limited ? null : data);
+      setOrder(tracked);
       setNotFound(false);
+      setStatusError(null);
       if (!limited && guestToken.trim()) {
         stashGuestTokenByOrderNumber(orderNumber.trim(), guestToken.trim());
       }
@@ -270,7 +293,16 @@ function OrderStatusInner() {
     onError: (e: unknown) => {
       setOrder(null);
       setTokenRequired(false);
-      setNotFound(isAxiosError(e) && e.response?.status === 404);
+      const status = isAxiosError(e) ? e.response?.status : undefined;
+      setNotFound(status === 404 || status === 400);
+      setStatusError(
+        status === 429
+          ? getFriendlyErrorMessage(e) ||
+              'Слишком много попыток. Подождите немного и попробуйте снова.'
+          : status === 404 || status === 400
+            ? 'Не удалось найти заказ с указанными данными. Проверьте номер заказа и телефона.'
+            : getFriendlyErrorMessage(e)
+      );
     },
   });
 
@@ -326,13 +358,27 @@ function OrderStatusInner() {
     return !orderNumber.trim() || normalizePhoneForApi(phone).length < 8;
   }, [orderNumber, phone]);
 
-  const helpText = 'Номер приходит на email и в SMS после оформления заказа.';
+  const helpText =
+    'Номер заказа показывается после оформления. Проверка гостя — по номеру заказа и телефону.';
+  const isLimitedView = Boolean(order?.guest_token_required);
+  const hasFullDetails = Boolean(order && !order.guest_token_required && Array.isArray(order.items));
 
   const handleCopyOrderNumber = async (value: string) => {
     const ok = await copyToClipboard(value);
     setCopyFeedback(ok ? 'Номер скопирован' : 'Не удалось скопировать');
     window.setTimeout(() => setCopyFeedback(null), 2000);
   };
+
+  if (authLoading || authRedirecting || isAuthenticated) {
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center bg-background px-4 py-16">
+        <div className="flex items-center gap-2 text-sm text-foreground-muted">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Переходим к вашим заказам…
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-background">
@@ -356,8 +402,8 @@ function OrderStatusInner() {
                   Где мой заказ?
                 </h1>
                 <p className="mt-3 text-base text-foreground-muted sm:text-lg">
-                  Введите номер заказа и телефон. Полные детали доступны с кодом доступа из
-                  письма или после оформления заказа в этом браузере.
+                  Введите номер заказа и телефон, указанный при оформлении. Статус заказа покажем
+                  сразу; полные детали доступны после входа или с кодом доступа.
                 </p>
               </div>
 
@@ -445,8 +491,8 @@ function OrderStatusInner() {
                 <div className="rounded-2xl border border-border bg-zinc-50 p-4 text-sm">
                   {tokenRequired ? (
                     <p className="text-foreground">
-                      Для просмотра деталей и отмены нужен код доступа. Укажите email из заказа —
-                      отправим ссылку восстановления (если заказ найден).
+                      Статус заказа выше. Для состава, адреса и отмены нужен код доступа из браузера
+                      оформления или ссылка восстановления по email (необязательно).
                     </p>
                   ) : null}
                   <form
@@ -530,7 +576,7 @@ function OrderStatusInner() {
                 deliveryType={order.delivery_type}
               />
 
-              {/* Товары */}
+              {hasFullDetails ? (
               <div className="mt-8">
                 <h2 className="text-sm font-semibold text-foreground-muted">Товары в заказе</h2>
                 <div className="mt-3 overflow-hidden rounded-2xl border border-border">
@@ -565,16 +611,22 @@ function OrderStatusInner() {
                   </span>
                 </div>
               </div>
+              ) : isLimitedView ? (
+                <p className="mt-6 text-sm text-foreground-muted">
+                  Показан статус заказа без персональных данных и состава.
+                </p>
+              ) : null}
 
               {/* Доставка и оплата */}
               <div className="mt-8 grid gap-4 sm:grid-cols-2">
                 <div className="rounded-2xl border border-border bg-zinc-50 p-4">
                   <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                    <Truck className="h-4 w-4" /> Доставка
+                    <Truck className="h-4 w-4" /> Способ получения
                   </div>
                   <div className="mt-2 text-sm text-foreground-muted">
-                    {order.delivery_type === 'pickup' ? 'Самовывоз' : 'Курьером по адресу'}
+                    {deliveryTypeLabel(order.delivery_type)}
                   </div>
+                  {hasFullDetails ? (
                   <div className="mt-2 text-sm text-foreground">
                     {order.delivery_type === 'pickup'
                       ? storeDetailQuery.data
@@ -584,6 +636,7 @@ function OrderStatusInner() {
                           : 'Магазин: —'
                       : `Адрес: ${formatAddress(order.delivery_address)}`}
                   </div>
+                  ) : null}
                 </div>
 
                 <div className="rounded-2xl border border-border bg-zinc-50 p-4">
@@ -591,14 +644,17 @@ function OrderStatusInner() {
                     <Clipboard className="h-4 w-4" /> Оплата
                   </div>
                   <div className="mt-2 text-sm text-foreground-muted">
-                    Способ: {order.payment_type}
+                    Способ: {paymentTypeLabel(order.payment_type)}
                   </div>
+                  {hasFullDetails && order.delivery_cost != null ? (
                   <div className="mt-2 text-sm text-foreground-muted">
                     Доставка: {money(order.delivery_cost)} ₽
                   </div>
+                  ) : null}
                 </div>
               </div>
 
+              {hasFullDetails ? (
               <div className="mt-6 grid gap-3 sm:grid-cols-2">
                 <div className="rounded-2xl border border-border bg-white p-4 sm:col-span-2">
                   <div className="text-sm font-semibold text-foreground">Действия</div>
@@ -649,18 +705,21 @@ function OrderStatusInner() {
                   </div>
                 </div>
               </div>
+              ) : null}
             </Card>
           )}
 
-          {notFound && (
+          {(notFound || statusError) && !order && (
             <Card className="rounded-3xl border border-border bg-white p-8 text-center">
               <div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-zinc-100 text-zinc-700">
                 <span className="text-xl">?</span>
               </div>
-              <h2 className="text-lg font-semibold text-foreground">Заказ не найден</h2>
+              <h2 className="text-lg font-semibold text-foreground">
+                {notFound ? 'Заказ не найден' : 'Не удалось проверить заказ'}
+              </h2>
               <p className="mt-2 text-sm text-foreground-muted">
-                Проверьте правильность номера и телефона. Если вы оформляли заказ как гость,
-                используйте тот же номер телефона, что указывали при оформлении.
+                {statusError ||
+                  'Не удалось найти заказ с указанными данными. Проверьте номер заказа и телефона.'}
               </p>
               <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
                 <Button
@@ -668,6 +727,7 @@ function OrderStatusInner() {
                   onClick={() => {
                     setOrder(null);
                     setNotFound(false);
+                    setStatusError(null);
                     setOrderNumber('');
                     setPhone('');
                   }}

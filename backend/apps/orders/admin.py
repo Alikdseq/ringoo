@@ -223,11 +223,40 @@ class OrderItemAdmin(admin.ModelAdmin):
 
 @admin.register(ManagerRating)
 class ManagerRatingAdmin(admin.ModelAdmin):
-    list_display = ("order", "rating", "created_at")
-    list_filter = ("rating", "created_at")
-    search_fields = ("order__order_number", "comment")
-    raw_id_fields = ("order",)
+    list_display = (
+        "order",
+        "manager",
+        "store_name",
+        "rating",
+        "comment_preview",
+        "created_at",
+    )
+    list_filter = ("rating", "created_at", "manager__store")
+    search_fields = (
+        "order__order_number",
+        "comment",
+        "manager__name",
+        "order__full_name",
+        "order__phone",
+    )
+    raw_id_fields = ("order", "manager")
     readonly_fields = ("created_at",)
+    date_hierarchy = "created_at"
+
+    @admin.display(description="Магазин")
+    def store_name(self, obj):
+        if obj.manager_id and obj.manager.store_id:
+            return obj.manager.store.name
+        if obj.order_id and obj.order.store_id:
+            return obj.order.store.name
+        return "—"
+
+    @admin.display(description="Комментарий")
+    def comment_preview(self, obj):
+        text = (obj.comment or "").strip()
+        if not text:
+            return "—"
+        return text if len(text) <= 80 else text[:77] + "…"
 
 
 @admin.register(OneCInboundEvent)

@@ -88,6 +88,7 @@ class Sec006GuestAccessTokenTests(TestCase):
             "delivery_cost": "0",
             "bonus_used": "0",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
         if email:
             body["email"] = email
@@ -378,6 +379,7 @@ class Sec006GuestAccessTokenTests(TestCase):
                 "delivery_cost": "0",
                 "bonus_used": "0",
                 "consent_personal_data": True,
+                "consent_offer": True,
             },
             format="json",
         )

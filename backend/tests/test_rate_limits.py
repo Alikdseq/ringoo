@@ -116,6 +116,7 @@ class TestOrderCreateAnonThrottle(TransactionTestCase):
             "items": [{"product_id": str(self.product.id), "quantity": 1, "price": "100.00"}],
             "total_amount": "100.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
 
     def test_anon_order_post_throttle_429(self):
@@ -166,6 +167,7 @@ class TestOrderCreateUserThrottle(TransactionTestCase):
             "items": [{"product_id": str(self.product.id), "quantity": 1, "price": "50.00"}],
             "total_amount": "50.00",
             "consent_personal_data": True,
+            "consent_offer": True,
         }
 
     def test_user_order_post_throttle_429(self):
