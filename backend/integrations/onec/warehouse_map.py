@@ -26,7 +26,7 @@ CONFIRMED_WAREHOUSES: tuple[ConfirmedWarehouse, ...] = (
     ConfirmedWarehouse(
         warehouse_id="7d0745da-cea9-11f0-82e3-00155d01c802",
         onec_name="Ардон",
-        ringoo_label="Ардон, Советов, 1",
+        ringoo_label="Ардон, Советов, 1Б",
         is_warehouse=False,
         suggested_slug="ardon-sovetov-1",
     ),
@@ -68,7 +68,7 @@ CONFIRMED_WAREHOUSES: tuple[ConfirmedWarehouse, ...] = (
     ConfirmedWarehouse(
         warehouse_id="bd718455-cea9-11f0-82e3-00155d01c802",
         onec_name="Коста 199",
-        ringoo_label="Коста, 199",
+        ringoo_label="Коста, 201",
         is_warehouse=False,
         suggested_slug="kosta-199",
     ),
