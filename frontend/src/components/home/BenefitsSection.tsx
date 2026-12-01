@@ -1,16 +1,16 @@
 ﻿'use client';
 
-import { BadgeCheck, ShieldCheck, Truck, Wrench } from 'lucide-react';
+import { CalendarDays, MapPinned, ShieldCheck, Truck } from 'lucide-react';
 import { useUiMode } from '@/lib/providers/UiModeProvider';
 import { benefitsHeading, benefitsItems, benefitsLead } from '@/lib/ui-mode/copy';
 import { cn } from '@/lib/theme/utils';
 import { HOME_SECTION_CLASS, HOME_SECTION_INNER_CLASS } from '@/lib/theme/spacing';
 
 const ICON_BY_ID: Record<string, typeof ShieldCheck> = {
-  delivery: Truck,
+  since: CalendarDays,
   warranty: ShieldCheck,
-  official: BadgeCheck,
-  service: Wrench,
+  stores: MapPinned,
+  delivery: Truck,
 };
 
 export function BenefitsSection() {

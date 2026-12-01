@@ -397,7 +397,7 @@ export function AboutContent() {
                   Ringoo — техника, которой доверяют
                 </h1>
                 <p className="mt-3 text-base text-foreground-muted sm:text-lg">
-                  Крупнейшая сеть магазинов электроники в Северной Осетии. Работаем с 2015 года.
+                  Крупнейшая сеть магазинов электроники в Северной Осетии. Работаем с 2011 года.
                 </p>
 
                 <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
@@ -406,14 +406,14 @@ export function AboutContent() {
                     <p className="text-sm text-foreground-muted">довольных клиентов</p>
                   </div>
                   <div className="rounded-2xl border border-border bg-white/70 px-4 py-3 backdrop-blur">
-                    <p className="text-2xl font-semibold text-foreground">5</p>
+                    <p className="text-2xl font-semibold text-foreground">9</p>
                     <p className="text-sm text-foreground-muted">
                       магазинов во Владикавказе и республике
                     </p>
                   </div>
                   <div className="rounded-2xl border border-border bg-white/70 px-4 py-3 backdrop-blur">
-                    <p className="text-2xl font-semibold text-foreground">2 года</p>
-                    <p className="text-sm text-foreground-muted">гарантии на технику</p>
+                    <p className="text-2xl font-semibold text-foreground">Официально</p>
+                    <p className="text-sm text-foreground-muted">гарантия на технику</p>
                   </div>
                 </div>
 
@@ -476,7 +476,7 @@ export function AboutContent() {
                 <Zap className="h-5 w-5" />
               </div>
               <p className="text-base font-semibold text-foreground">Скорость</p>
-              <p className="mt-1 text-sm text-foreground-muted">Доставка за 2 часа.</p>
+              <p className="mt-1 text-sm text-foreground-muted">Доставка за 1 час.</p>
             </Card>
             <Card className="rounded-3xl border border-border bg-white p-6">
               <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">

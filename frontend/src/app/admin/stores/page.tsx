@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import Image from 'next/image';
 import { RefreshCw } from 'lucide-react';
@@ -19,8 +19,50 @@ import { getMediaUrl } from '@/lib/image-url';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
+import {
+  WEEKDAY_KEYS,
+  buildDailyWorkingHours,
+  isDailySchedule,
+  parseOpenClose,
+  type WeekdayKey,
+} from '@/lib/stores/workingHours';
+
+const DAY_RU: Record<WeekdayKey, string> = {
+  monday: 'Пн',
+  tuesday: 'Вт',
+  wednesday: 'Ср',
+  thursday: 'Чт',
+  friday: 'Пт',
+  saturday: 'Сб',
+  sunday: 'Вс',
+};
+
+type DayScheduleState = Record<WeekdayKey, { enabled: boolean; open: string; close: string }>;
+
+function emptyDaySchedule(open = '10:00', close = '20:00'): DayScheduleState {
+  return Object.fromEntries(
+    WEEKDAY_KEYS.map(k => [k, { enabled: true, open, close }])
+  ) as DayScheduleState;
+}
+
+function hoursFromUi(
+  daily: boolean,
+  open: string,
+  close: string,
+  days: DayScheduleState
+): Record<string, string> {
+  if (daily) return buildDailyWorkingHours(open || '10:00', close || '20:00');
+  const out: Record<string, string> = {};
+  for (const key of WEEKDAY_KEYS) {
+    const d = days[key];
+    if (!d.enabled) continue;
+    out[key] = `${d.open || open || '10:00'}-${d.close || close || '20:00'}`;
+  }
+  return Object.keys(out).length > 0 ? out : buildDailyWorkingHours('10:00', '20:00');
+}
 
 export default function AdminStoresPage() {
+  const formCardRef = useRef<HTMLDivElement | null>(null);
   const emptyForm = (): AdminStorePayload => ({
     name: '',
     slug: '',
@@ -30,7 +72,7 @@ export default function AdminStoresPage() {
     email: '',
     latitude: '',
     longitude: '',
-    working_hours: {},
+    working_hours: buildDailyWorkingHours('10:00', '20:00'),
     is_active: true,
     onec_warehouse_id: '',
     onec_warehouse_name: '',
@@ -38,6 +80,12 @@ export default function AdminStoresPage() {
   });
   const [form, setForm] = useState<AdminStorePayload>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [scheduleDaily, setScheduleDaily] = useState(true);
+  const [openTime, setOpenTime] = useState('10:00');
+  const [closeTime, setCloseTime] = useState('20:00');
+  const [daySchedule, setDaySchedule] = useState<DayScheduleState>(emptyDaySchedule());
+  const [formError, setFormError] = useState('');
+  const [slugTouched, setSlugTouched] = useState(false);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin', 'stores', 'list'],
@@ -50,7 +98,14 @@ export default function AdminStoresPage() {
       void refetch();
       setForm(emptyForm());
       setEditingId(null);
+      setScheduleDaily(true);
+      setOpenTime('10:00');
+      setCloseTime('20:00');
+      setDaySchedule(emptyDaySchedule());
+      setSlugTouched(false);
+      setFormError('');
     },
+    onError: () => setFormError('Не удалось создать магазин. Проверьте поля и попробуйте снова.'),
   });
 
   const updateMutation = useMutation({
@@ -58,8 +113,9 @@ export default function AdminStoresPage() {
       updateAdminStore(variables.id, variables.payload),
     onSuccess: () => {
       void refetch();
-      setEditingId(null);
+      setFormError('');
     },
+    onError: () => setFormError('Не удалось сохранить изменения. Проверьте поля и попробуйте снова.'),
   });
 
   const deleteMutation = useMutation({
@@ -67,6 +123,7 @@ export default function AdminStoresPage() {
     onSuccess: () => {
       void refetch();
       setEditingId(null);
+      setForm(emptyForm());
     },
   });
 
@@ -82,25 +139,54 @@ export default function AdminStoresPage() {
   });
 
   const deleteImageMutation = useMutation({
-    mutationFn: (id: string) => deleteAdminStoreImage(id),
+    mutationFn: (id: string) => deleteAdminStoreImage(editingId!, id),
     onSuccess: () => void refetchStoreImages(),
   });
 
   const stores: AdminStoreListItem[] = data?.results ?? [];
 
+  useEffect(() => {
+    if (!editingId) return;
+    formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [editingId]);
+
+  const applyWorkingHoursToUi = (wh: Record<string, string> | null | undefined) => {
+    const hours = wh && Object.keys(wh).length > 0 ? wh : buildDailyWorkingHours('10:00', '20:00');
+    const daily = isDailySchedule(hours);
+    const { open, close } = parseOpenClose(hours);
+    setScheduleDaily(daily);
+    setOpenTime(open);
+    setCloseTime(close);
+    const next = emptyDaySchedule(open, close);
+    for (const key of WEEKDAY_KEYS) {
+      const raw = (hours[key] || '').trim();
+      if (!raw) {
+        next[key] = { enabled: false, open, close };
+        continue;
+      }
+      const parsed = parseOpenClose({ [key]: raw });
+      next[key] = { enabled: true, open: parsed.open, close: parsed.close };
+    }
+    setDaySchedule(next);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.slug.trim() || !form.address.trim() || !form.city.trim()) {
+    setFormError('');
+    if (!form.name.trim() || !form.address.trim() || !form.city.trim()) {
+      setFormError('Заполните название, город и адрес.');
       return;
     }
+    const working_hours = hoursFromUi(scheduleDaily, openTime, closeTime, daySchedule);
     const payload: AdminStorePayload = {
       ...form,
+      // При создании пустой slug — backend сформирует из названия.
+      slug: editingId ? form.slug : form.slug.trim() || '',
       phone: form.phone || null,
       email: form.email || null,
       latitude: form.latitude || null,
       longitude: form.longitude || null,
-      working_hours:
-        form.working_hours && Object.keys(form.working_hours).length > 0 ? form.working_hours : {},
+      working_hours,
       is_active: form.is_active ?? true,
       onec_warehouse_id: form.onec_warehouse_id?.trim() ? form.onec_warehouse_id.trim() : null,
       onec_warehouse_name: form.onec_warehouse_name?.trim()
@@ -117,6 +203,8 @@ export default function AdminStoresPage() {
 
   const handleEdit = (store: AdminStoreListItem) => {
     setEditingId(store.id);
+    setSlugTouched(true);
+    setFormError('');
     setForm({
       name: store.name,
       slug: store.slug,
@@ -132,25 +220,37 @@ export default function AdminStoresPage() {
       onec_warehouse_name: store.onec_warehouse_name ?? '',
       is_warehouse: store.is_warehouse ?? false,
     });
-  };
-
-  const handleWorkingHoursChange = (value: string) => {
-    try {
-      const parsed = value.trim() ? (JSON.parse(value) as Record<string, string>) : {};
-      setForm(prev => ({ ...prev, working_hours: parsed }));
-    } catch {
-      // не парсим при ошибке, просто держим текст в textarea через placeholder
-    }
+    applyWorkingHoursToUi(store.working_hours);
   };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-2xl font-semibold text-zinc-900">Магазины</h1>
-        <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Обновить
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setEditingId(null);
+              setForm(emptyForm());
+              setScheduleDaily(true);
+              setOpenTime('10:00');
+              setCloseTime('20:00');
+              setDaySchedule(emptyDaySchedule());
+              setSlugTouched(false);
+              setFormError('');
+              formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          >
+            Новый магазин
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Обновить
+          </Button>
+        </div>
       </div>
 
       <Card className="overflow-hidden">
@@ -171,7 +271,6 @@ export default function AdminStoresPage() {
                   <th className="px-3 py-2 text-left">Город</th>
                   <th className="px-3 py-2 text-left">Адрес</th>
                   <th className="px-3 py-2 text-left">Телефон</th>
-                  <th className="px-3 py-2 text-left">Email</th>
                   <th className="px-3 py-2 text-left">Активен</th>
                   <th className="px-3 py-2 text-left">1С склад</th>
                   <th className="px-3 py-2 text-left">Тип</th>
@@ -179,79 +278,77 @@ export default function AdminStoresPage() {
                 </tr>
               </thead>
               <tbody>
-                {stores.map(store => {
-                  const createdAt = new Date(store.created_at);
-                  return (
-                    <tr
-                      key={store.id}
-                      className="border-b border-zinc-100 last:border-0 hover:bg-zinc-50"
-                    >
-                      <td className="px-3 py-2 text-sm text-zinc-900">{store.name}</td>
-                      <td className="px-3 py-2 text-xs text-zinc-600">{store.city}</td>
-                      <td className="px-3 py-2 text-xs text-zinc-600">{store.address}</td>
-                      <td className="px-3 py-2 text-xs text-zinc-600">{store.phone || '—'}</td>
-                      <td className="px-3 py-2 text-xs text-zinc-600">{store.email || '—'}</td>
-                      <td className="px-3 py-2 text-xs">
-                        {store.is_active ? (
-                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                            Активен
-                          </span>
-                        ) : (
-                          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-zinc-500">
-                            Выключен
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 font-mono text-xs text-zinc-600">
-                        {store.onec_warehouse_id || '—'}
-                      </td>
-                      <td className="px-3 py-2 text-xs">
-                        {store.is_warehouse ? (
-                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-800">
-                            Склад
-                          </span>
-                        ) : (
-                          <span className="text-zinc-500">Магазин</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-right text-xs">
-                        <button
-                          type="button"
-                          className="mr-2 text-[var(--color-brand)] hover:underline"
-                          onClick={() => handleEdit(store)}
-                        >
-                          Редактировать
-                        </button>
-                        <button
-                          type="button"
-                          className="text-red-600 hover:underline"
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                'Удалить этот магазин? Убедитесь, что он не используется в активных заказах.'
-                              )
-                            ) {
-                              deleteMutation.mutate(store.id);
-                            }
-                          }}
-                          disabled={deleteMutation.isPending}
-                        >
-                          Удалить
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {stores.map(store => (
+                  <tr
+                    key={store.id}
+                    className="border-b border-zinc-100 last:border-0 hover:bg-zinc-50"
+                  >
+                    <td className="px-3 py-2 text-sm text-zinc-900">{store.name}</td>
+                    <td className="px-3 py-2 text-xs text-zinc-600">{store.city}</td>
+                    <td className="px-3 py-2 text-xs text-zinc-600">{store.address}</td>
+                    <td className="px-3 py-2 text-xs text-zinc-600">{store.phone || '—'}</td>
+                    <td className="px-3 py-2 text-xs">
+                      {store.is_active ? (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                          Активен
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-zinc-500">
+                          Выключен
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-xs text-zinc-600">
+                      {store.onec_warehouse_id || '—'}
+                    </td>
+                    <td className="px-3 py-2 text-xs">
+                      {store.is_warehouse ? (
+                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-800">
+                          Склад
+                        </span>
+                      ) : (
+                        <span className="text-zinc-500">Магазин</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right text-xs">
+                      <button
+                        type="button"
+                        className="mr-2 text-[var(--color-brand)] hover:underline"
+                        onClick={() => handleEdit(store)}
+                      >
+                        Редактировать
+                      </button>
+                      <button
+                        type="button"
+                        className="text-red-600 hover:underline"
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              'Удалить этот магазин? Убедитесь, что он не используется в активных заказах.'
+                            )
+                          ) {
+                            deleteMutation.mutate(store.id);
+                          }
+                        }}
+                        disabled={deleteMutation.isPending}
+                      >
+                        Удалить
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         )}
       </Card>
 
+      <div ref={formCardRef}>
       <Card className="space-y-3 p-4">
         <h2 className="text-sm font-semibold text-zinc-900">
-          {editingId ? 'Редактирование магазина' : 'Новый магазин'}
+          {editingId ? 'Карточка магазина' : 'Новый магазин'}
         </h2>
+        {formError ? <p className="text-sm text-red-600">{formError}</p> : null}
         <form className="space-y-3" onSubmit={handleSubmit}>
           <div className="grid gap-3 md:grid-cols-2">
             <div className="space-y-1">
@@ -259,19 +356,34 @@ export default function AdminStoresPage() {
               <input
                 type="text"
                 value={form.name}
-                onChange={e => setForm({ ...form, name: e.target.value })}
+                onChange={e => {
+                  const name = e.target.value;
+                  setForm(prev => ({
+                    ...prev,
+                    name,
+                    // Slug авто только при создании и если пользователь его не трогал.
+                    slug: !editingId && !slugTouched ? '' : prev.slug,
+                  }));
+                }}
                 className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
                 required
               />
             </div>
             <div className="space-y-1">
-              <label className="block text-xs font-medium text-zinc-500">Slug</label>
+              <label className="block text-xs font-medium text-zinc-500">
+                Slug {editingId ? '(не меняйте без необходимости)' : '(пусто = из названия)'}
+              </label>
               <input
                 type="text"
                 value={form.slug}
-                onChange={e => setForm({ ...form, slug: e.target.value })}
+                onChange={e => {
+                  setSlugTouched(true);
+                  setForm({ ...form, slug: e.target.value });
+                }}
                 className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
-                required
+                placeholder={editingId ? undefined : 'сформируется автоматически'}
+                required={Boolean(editingId)}
+                readOnly={Boolean(editingId)}
               />
             </div>
           </div>
@@ -337,32 +449,114 @@ export default function AdminStoresPage() {
               />
             </div>
           </div>
-          <div className="space-y-1">
-            <label className="block text-xs font-medium text-zinc-500">Часы работы (JSON)</label>
-            <textarea
-              defaultValue={
-                form.working_hours && Object.keys(form.working_hours).length > 0
-                  ? JSON.stringify(form.working_hours, null, 2)
-                  : ''
-              }
-              onBlur={e => handleWorkingHoursChange(e.target.value)}
-              className="min-h-[80px] w-full rounded-lg border border-zinc-200 px-3 py-2 text-xs font-mono"
-              placeholder='например: {"monday": "9:00-21:00", "tuesday": "9:00-21:00"}'
-            />
+
+          <div className="space-y-3 rounded-lg border border-zinc-200 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+              График работы
+            </p>
+            <label className="inline-flex items-center gap-2 text-sm text-zinc-700">
+              <input
+                type="checkbox"
+                checked={scheduleDaily}
+                onChange={e => setScheduleDaily(e.target.checked)}
+              />
+              Ежедневно
+            </label>
+            {scheduleDaily ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-zinc-500">Время открытия</label>
+                  <input
+                    type="time"
+                    value={openTime}
+                    onChange={e => setOpenTime(e.target.value)}
+                    className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-zinc-500">Время закрытия</label>
+                  <input
+                    type="time"
+                    value={closeTime}
+                    onChange={e => setCloseTime(e.target.value)}
+                    className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                    required
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {WEEKDAY_KEYS.map(day => (
+                  <div
+                    key={day}
+                    className="grid grid-cols-[72px_1fr_1fr] items-center gap-2 sm:grid-cols-[80px_auto_1fr_1fr]"
+                  >
+                    <label className="inline-flex items-center gap-2 text-xs text-zinc-700">
+                      <input
+                        type="checkbox"
+                        checked={daySchedule[day].enabled}
+                        onChange={e =>
+                          setDaySchedule(prev => ({
+                            ...prev,
+                            [day]: { ...prev[day], enabled: e.target.checked },
+                          }))
+                        }
+                      />
+                      {DAY_RU[day]}
+                    </label>
+                    <span className="hidden text-xs text-zinc-400 sm:inline">работает</span>
+                    <input
+                      type="time"
+                      value={daySchedule[day].open}
+                      disabled={!daySchedule[day].enabled}
+                      onChange={e =>
+                        setDaySchedule(prev => ({
+                          ...prev,
+                          [day]: { ...prev[day], open: e.target.value },
+                        }))
+                      }
+                      className="rounded-lg border border-zinc-200 px-2 py-1.5 text-sm disabled:bg-zinc-50"
+                    />
+                    <input
+                      type="time"
+                      value={daySchedule[day].close}
+                      disabled={!daySchedule[day].enabled}
+                      onChange={e =>
+                        setDaySchedule(prev => ({
+                          ...prev,
+                          [day]: { ...prev[day], close: e.target.value },
+                        }))
+                      }
+                      className="rounded-lg border border-zinc-200 px-2 py-1.5 text-sm disabled:bg-zinc-50"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
+
           {editingId ? (
             <div className="space-y-2 rounded-lg border border-dashed border-zinc-200 p-3">
-              <label className="block text-xs font-medium text-zinc-500">Фото магазина</label>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={e => {
-                  const file = e.target.files?.[0];
-                  if (file) uploadImageMutation.mutate(file);
-                  e.target.value = '';
-                }}
-                className="block w-full text-xs text-zinc-500"
-              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-zinc-500">Фотографии магазина</label>
+                <label className="inline-flex cursor-pointer items-center rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
+                  Добавить фото
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={e => {
+                      const file = e.target.files?.[0];
+                      if (file) uploadImageMutation.mutate(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {uploadImageMutation.isError ? (
+                <p className="text-xs text-red-600">Не удалось загрузить фото.</p>
+              ) : null}
               {storeImages.length > 0 ? (
                 <ul className="flex flex-wrap gap-3">
                   {storeImages.map(img => {
@@ -370,7 +564,7 @@ export default function AdminStoresPage() {
                     return (
                       <li
                         key={img.id}
-                        className="relative h-20 w-28 overflow-hidden rounded-lg border border-zinc-200"
+                        className="relative h-24 w-32 overflow-hidden rounded-lg border border-zinc-200"
                       >
                         {src ? (
                           <Image
@@ -378,20 +572,20 @@ export default function AdminStoresPage() {
                             alt={img.alt_text ?? ''}
                             fill
                             className="object-cover"
-                            sizes="112px"
+                            sizes="128px"
                             unoptimized={src.startsWith('http')}
                           />
                         ) : null}
                         <button
                           type="button"
-                          className="absolute right-1 top-1 rounded bg-white/90 px-1 text-xs text-red-600"
+                          className="absolute right-1 top-1 rounded bg-white/90 px-1.5 text-xs text-red-600"
                           onClick={() => {
-                            if (window.confirm('Удалить фото?')) {
+                            if (window.confirm('Удалить это фото у выбранного магазина?')) {
                               deleteImageMutation.mutate(img.id);
                             }
                           }}
                         >
-                          ×
+                          Удалить
                         </button>
                       </li>
                     );
@@ -441,7 +635,7 @@ export default function AdminStoresPage() {
                   checked={form.is_warehouse ?? false}
                   onChange={e => setForm({ ...form, is_warehouse: e.target.checked })}
                 />
-                Склад (не точка самовывоза)
+                Склад (метка для клиентов)
               </label>
             </div>
             <div className="flex gap-2">
@@ -453,6 +647,12 @@ export default function AdminStoresPage() {
                   onClick={() => {
                     setEditingId(null);
                     setForm(emptyForm());
+                    setScheduleDaily(true);
+                    setOpenTime('10:00');
+                    setCloseTime('20:00');
+                    setDaySchedule(emptyDaySchedule());
+                    setSlugTouched(false);
+                    setFormError('');
                   }}
                 >
                   Отмена
@@ -469,6 +669,7 @@ export default function AdminStoresPage() {
           </div>
         </form>
       </Card>
+      </div>
     </div>
   );
 }

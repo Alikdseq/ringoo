@@ -155,26 +155,47 @@ class AdminProductImageSpecDeleteTests(TestCase):
     def test_delete_store_image_returns_204_and_removes_row(self):
         image_id = self.store_image.pk
         self.client.force_authenticate(self.stores_staff)
-        resp = self.client.delete(f"/api/v1/admin/stores/images/{image_id}/")
+        resp = self.client.delete(
+            f"/api/v1/admin/stores/{self.store.pk}/images/{image_id}/"
+        )
         self.assertEqual(resp.status_code, 204)
         self.assertFalse(StoreImage.objects.filter(pk=image_id).exists())
 
     def test_delete_store_image_missing_uuid_404(self):
         self.client.force_authenticate(self.stores_staff)
-        resp = self.client.delete(f"/api/v1/admin/stores/images/{uuid.uuid4()}/")
+        resp = self.client.delete(
+            f"/api/v1/admin/stores/{self.store.pk}/images/{uuid.uuid4()}/"
+        )
         self.assertEqual(resp.status_code, 404)
 
     def test_delete_store_image_forbidden_without_stores_group(self):
         image_id = self.store_image.pk
         self.client.force_authenticate(self.catalog_staff)
-        resp = self.client.delete(f"/api/v1/admin/stores/images/{image_id}/")
+        resp = self.client.delete(
+            f"/api/v1/admin/stores/{self.store.pk}/images/{image_id}/"
+        )
         self.assertEqual(resp.status_code, 403)
         self.assertTrue(StoreImage.objects.filter(pk=image_id).exists())
+
+    def test_delete_store_image_wrong_store_returns_404_and_keeps_row(self):
+        other = Store.objects.create(
+            name="Store B",
+            slug="store-b-delete-test",
+            city="Moscow",
+            address="Lenina 2",
+            is_active=True,
+        )
+        image_id = self.store_image.pk
+        self.client.force_authenticate(self.stores_staff)
+        resp = self.client.delete(f"/api/v1/admin/stores/{other.pk}/images/{image_id}/")
+        self.assertEqual(resp.status_code, 404)
+        self.assertTrue(StoreImage.objects.filter(pk=image_id).exists())
+        self.assertEqual(StoreImage.objects.get(pk=image_id).store_id, self.store.pk)
 
     def test_patch_store_image_still_works(self):
         self.client.force_authenticate(self.stores_staff)
         resp = self.client.patch(
-            f"/api/v1/admin/stores/images/{self.store_image.pk}/",
+            f"/api/v1/admin/stores/{self.store.pk}/images/{self.store_image.pk}/",
             {"alt_text": "store-alt"},
             format="json",
         )

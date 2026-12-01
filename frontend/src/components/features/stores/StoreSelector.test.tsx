@@ -60,7 +60,7 @@ describe('StoreSelector', () => {
     expect(screen.getByText('Магазин Центр')).toBeInTheDocument();
     expect(screen.getByText('Магазин Юг')).toBeInTheDocument();
     expect(screen.getByText('Магазин Астана')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: /Сортировка магазинов/ })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /Сортировка магазинов/ })).not.toBeInTheDocument();
   });
 
   it('calls onSelectStore when list item is clicked', async () => {

@@ -128,7 +128,8 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
     return stores
       .map(store => {
         const quantity = byStore.get(store.id);
-        if (quantity == null) return null;
+        // Скрываем нулевой / отсутствующий доступный остаток (резерв, ноль, нет данных).
+        if (quantity == null || quantity <= 0) return null;
         return { store, quantity };
       })
       .filter((item): item is { store: Store; quantity: number } => Boolean(item));

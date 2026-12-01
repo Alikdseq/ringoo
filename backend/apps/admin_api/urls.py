@@ -173,7 +173,7 @@ urlpatterns = [
         name="store-image-list-create",
     ),
     path(
-        "stores/images/<uuid:pk>/",
+        "stores/<uuid:store_id>/images/<uuid:pk>/",
         stores.StoreImageAdminUpdateDeleteView.as_view(),
         name="store-image-update-delete",
     ),

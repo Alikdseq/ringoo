@@ -5,7 +5,7 @@ Unit-тесты приложения stores (задачи 1.3.3, 1.3.4).
 from decimal import Decimal
 
 from django.db import transaction
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
 from rest_framework.test import APIClient
@@ -273,3 +273,201 @@ class TestProductStockView(TestCase):
         store_ids = {r["store"] for r in response.json()["results"]}
         self.assertIn(str(self.store1.id), store_ids)
         self.assertIn(str(wh.id), store_ids)
+
+    def test_hides_stores_with_zero_or_reserved_only(self):
+        store_zero = Store.objects.create(
+            name="Zero", slug="m-zero", address="Г", city="Москва", is_active=True
+        )
+        store_reserved = Store.objects.create(
+            name="Reserved", slug="m-res", address="Д", city="Москва", is_active=True
+        )
+        Stock.objects.create(product=self.product, store=store_zero, quantity=0)
+        Stock.objects.create(
+            product=self.product,
+            store=store_reserved,
+            quantity=5,
+            reserved_quantity=5,
+        )
+        url = reverse("api_v1:products:product-stock", kwargs={"pk": self.product.pk})
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        store_ids = {r["store"] for r in response.json()["results"]}
+        self.assertNotIn(str(store_zero.id), store_ids)
+        self.assertNotIn(str(store_reserved.id), store_ids)
+        self.assertIn(str(self.store1.id), store_ids)
+        self.assertIn(str(self.store2.id), store_ids)
+
+
+class TestStoreSlugAndSchedule(TestCase):
+    def test_auto_slug_from_russian_name(self):
+        store = Store.objects.create(
+            name="Магазин Центр",
+            slug="",
+            address="ул. 1",
+            city="Владикавказ",
+        )
+        self.assertEqual(store.slug, "magazin-centr")
+
+    def test_existing_slug_not_changed_on_rename(self):
+        store = Store.objects.create(
+            name="Старое имя",
+            slug="old-slug",
+            address="ул. 1",
+            city="Владикавказ",
+        )
+        store.name = "Новое имя"
+        store.save()
+        store.refresh_from_db()
+        self.assertEqual(store.slug, "old-slug")
+
+    def test_unique_slug_suffix(self):
+        Store.objects.create(name="Магазин Центр", slug="magazin-centr", address="A", city="B")
+        store2 = Store.objects.create(name="Магазин Центр", slug="", address="C", city="D")
+        self.assertEqual(store2.slug, "magazin-centr-2")
+
+    def test_empty_working_hours_filled_daily_10_20(self):
+        store = Store.objects.create(
+            name="Часы",
+            slug="hours-store",
+            address="A",
+            city="B",
+            working_hours={},
+        )
+        store.refresh_from_db()
+        self.assertEqual(store.working_hours["monday"], "10:00-20:00")
+        self.assertEqual(store.working_hours["sunday"], "10:00-20:00")
+
+
+class TestStoreAdminSlugReadonly(TestCase):
+    def test_slug_readonly_only_when_editing_existing(self):
+        from django.contrib.admin.sites import AdminSite
+        from django.test import RequestFactory
+
+        from .admin import StoreAdmin
+
+        store = Store.objects.create(
+            name="Admin Slug",
+            slug="admin-slug-keep",
+            address="A",
+            city="B",
+        )
+        request = RequestFactory().get("/admin/stores/store/")
+        ma = StoreAdmin(Store, AdminSite())
+        self.assertIn("slug", ma.get_readonly_fields(request, obj=store))
+        self.assertNotIn("slug", ma.get_readonly_fields(request, obj=None))
+
+    def test_rename_keeps_slug(self):
+        store = Store.objects.create(
+            name="Was",
+            slug="keep-this-slug",
+            address="A",
+            city="B",
+        )
+        store.name = "Became"
+        store.save()
+        store.refresh_from_db()
+        self.assertEqual(store.slug, "keep-this-slug")
+
+
+class TestMigration0010WorkingHoursReversible(TransactionTestCase):
+    """Прямой и обратный прогон функций 0010 (DDL бэкап-таблицы)."""
+
+    def test_forward_and_backward_restore_per_store(self):
+        import importlib
+
+        from django.apps import apps
+        from django.db import connection
+
+        mig = importlib.import_module(
+            "apps.stores.migrations.0010_set_daily_working_hours_10_20"
+        )
+        BACKUP_TABLE = mig.BACKUP_TABLE
+        DAILY_10_20 = mig.DAILY_10_20
+        WEEKDAYS = mig.WEEKDAYS
+        forwards = mig.forwards
+        backwards = mig.backwards
+
+        wh_a = {day: "09:00-18:00" for day in WEEKDAYS}
+        wh_b = {
+            "monday": "11:00-19:00",
+            "tuesday": "11:00-19:00",
+            "wednesday": "12:00-20:00",
+        }
+        a = Store.objects.create(
+            name="Mig A",
+            slug="mig-a-rev",
+            address="1",
+            city="X",
+            working_hours=wh_a,
+        )
+        b = Store.objects.create(
+            name="Mig B",
+            slug="mig-b-rev",
+            address="2",
+            city="X",
+            working_hours=wh_b,
+        )
+        c = Store.objects.create(
+            name="Mig C",
+            slug="mig-c-rev",
+            address="3",
+            city="X",
+            working_hours={"friday": "10:00-16:00"},
+        )
+        # Пустой график: save() модели подставит daily — зафиксируем «исходное» после create.
+        d = Store.objects.create(
+            name="Mig D",
+            slug="mig-d-rev",
+            address="4",
+            city="X",
+            working_hours={"sunday": "closed"},
+        )
+        original = {
+            str(a.pk): dict(a.working_hours),
+            str(b.pk): dict(b.working_hours),
+            str(c.pk): dict(c.working_hours),
+            str(d.pk): dict(d.working_hours),
+        }
+
+        with connection.schema_editor() as schema_editor:
+            forwards(apps, schema_editor)
+
+        for store in (a, b, c, d):
+            store.refresh_from_db()
+            self.assertEqual(store.working_hours, DAILY_10_20)
+
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT COUNT(*) FROM {BACKUP_TABLE}")
+            self.assertEqual(cursor.fetchone()[0], 4)
+
+        with connection.schema_editor() as schema_editor:
+            backwards(apps, schema_editor)
+
+        for store in (a, b, c, d):
+            store.refresh_from_db()
+            self.assertEqual(store.working_hours, original[str(store.pk)])
+
+        self.assertNotIn(BACKUP_TABLE, connection.introspection.table_names())
+
+
+class TestPublicStockAvailabilityFilter(TestCase):
+    def setUp(self):
+        self.category = Category.objects.create(title="Кат", slug="cat-avail")
+        self.product = Product.objects.create(
+            title="Товар",
+            slug="prod-avail",
+            price=Decimal("10"),
+            category=self.category,
+        )
+        self.ok = Store.objects.create(name="OK", slug="ok", address="1", city="М", is_active=True)
+        self.zero = Store.objects.create(
+            name="Z", slug="z", address="2", city="М", is_active=True
+        )
+        Stock.objects.create(product=self.product, store=self.ok, quantity=3, reserved_quantity=1)
+        Stock.objects.create(product=self.product, store=self.zero, quantity=2, reserved_quantity=2)
+
+    def test_aggregated_public_stock_for_product(self):
+        rows = Stock.aggregated_public_stock_for_product(self.product.id)
+        store_ids = {r["store"] for r in rows}
+        self.assertEqual(store_ids, {str(self.ok.id)})
+        self.assertEqual(rows[0]["available_quantity"], 2)

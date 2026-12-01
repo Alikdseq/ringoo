@@ -93,6 +93,6 @@ export async function uploadAdminStoreImage(
   return data;
 }
 
-export async function deleteAdminStoreImage(id: string): Promise<void> {
-  await apiClient.delete(`/admin/stores/images/${id}/`);
+export async function deleteAdminStoreImage(storeId: string, id: string): Promise<void> {
+  await apiClient.delete(`/admin/stores/${storeId}/images/${id}/`);
 }

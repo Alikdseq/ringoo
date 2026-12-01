@@ -7,14 +7,13 @@ import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Clock,
-  Crosshair,
   ExternalLink,
   MapPin,
   Navigation,
   Search,
   ShoppingBag,
 } from 'lucide-react';
-import type { Store, Stock } from '@/types';
+import type { Store } from '@/types';
 import { getStores, getProductStock } from '@/lib/api/services/stores.service';
 import { getProductAutocomplete } from '@/lib/api/services/products.service';
 import type { ProductAutocompleteItem } from '@/lib/api/services/products.service';
@@ -29,6 +28,11 @@ import { cn } from '@/lib/theme/utils';
 import { getPageGallery } from '@/lib/api/services/pageGallery.service';
 import { PageHeroGallery } from '@/components/content/PageHeroGallery';
 import { fetchMagazinGalleryUrls, magazinUrlsToGalleryImages } from '@/lib/stores/magazin-gallery';
+import {
+  formatWorkingHours,
+  isDailySchedule,
+  parseOpenClose,
+} from '@/lib/stores/workingHours';
 
 const StoresMapDynamic = dynamic(
   () =>
@@ -50,25 +54,6 @@ const DAY_KEY: Record<number, keyof NonNullable<Store['working_hours']>> = {
   5: 'friday',
   6: 'saturday',
 };
-
-const DAY_LABELS: Record<string, string> = {
-  monday: 'Пн',
-  tuesday: 'Вт',
-  wednesday: 'Ср',
-  thursday: 'Чт',
-  friday: 'Пт',
-  saturday: 'Сб',
-  sunday: 'Вс',
-};
-
-function formatWorkingHours(working_hours: Record<string, string> | null): string {
-  if (!working_hours || Object.keys(working_hours).length === 0) return '—';
-  const order = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-  return order
-    .filter(key => working_hours[key])
-    .map(key => `${DAY_LABELS[key] ?? key}: ${working_hours[key]}`)
-    .join(', ');
-}
 
 function parseWorkingHoursRange(value: string): { startMin: number; endMin: number } | null {
   const v = value.trim().toLowerCase();
@@ -113,27 +98,10 @@ function isOpenNow(store: Store, now = new Date()): boolean | null {
   return minutes >= range.startMin && minutes <= range.endMin;
 }
 
-function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
-  const toRad = (x: number) => (x * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(b.lat - a.lat);
-  const dLon = toRad(b.lon - a.lon);
-  const lat1 = toRad(a.lat);
-  const lat2 = toRad(b.lat);
-  const s = Math.sin(dLat / 2) ** 2 + Math.sin(dLon / 2) ** 2 * Math.cos(lat1) * Math.cos(lat2);
-  return 2 * R * Math.asin(Math.sqrt(s));
-}
-
-function buildYandexRouteUrl(store: Store, user?: { lat: number; lon: number }): string {
-  const storeHasCoords = Boolean(store.coordinates);
-  if (storeHasCoords && user) {
-    const storeLon = store.coordinates!.longitude;
-    const storeLat = store.coordinates!.latitude;
-    return `https://yandex.ru/maps/?rtext=~${user.lat},${user.lon}&rtt=auto&ruri=ymapsbm1://geo?ll=${storeLon},${storeLat}`;
-  }
-  if (storeHasCoords) {
-    const lon = store.coordinates!.longitude;
-    const lat = store.coordinates!.latitude;
+function buildYandexRouteUrl(store: Store): string {
+  if (store.coordinates) {
+    const lon = store.coordinates.longitude;
+    const lat = store.coordinates.latitude;
     return `https://yandex.ru/maps/?pt=${lon},${lat}&z=16`;
   }
   const query = encodeURIComponent([store.city, store.address].filter(Boolean).join(', '));
@@ -158,8 +126,6 @@ export function StoresContent() {
   const [city, setCity] = useState<string>('all');
   const [onlyOpenNow, setOnlyOpenNow] = useState(false);
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
-  const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
-  const [geoError, setGeoError] = useState<string>('');
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['stores', 'list'],
@@ -187,6 +153,26 @@ export function StoresContent() {
 
   const stores: Store[] = data?.results ?? [];
 
+  /** Единый график для hero — только если у всех магазинов одинаковые working_hours. */
+  const heroSchedule = useMemo(() => {
+    if (stores.length === 0) return null;
+    const withHours = stores.filter(
+      s => s.working_hours && Object.keys(s.working_hours).length > 0
+    );
+    if (withHours.length === 0) return null;
+    const labels = withHours.map(s => formatWorkingHours(s.working_hours));
+    const unique = new Set(labels);
+    if (unique.size !== 1) {
+      return { title: 'Разный', subtitle: 'смотрите в карточке' };
+    }
+    const sample = withHours[0]!;
+    if (isDailySchedule(sample.working_hours)) {
+      const { open, close } = parseOpenClose(sample.working_hours);
+      return { title: `${open}–${close}`, subtitle: 'работаем ежедневно' };
+    }
+    return { title: 'График', subtitle: formatWorkingHours(sample.working_hours) };
+  }, [stores]);
+
   const availableCities = useMemo(() => {
     const set = new Set(stores.map(s => s.city).filter(Boolean));
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'ru'));
@@ -210,36 +196,19 @@ export function StoresContent() {
       });
   }, [stores, city, search, onlyOpenNow]);
 
-  const storesWithDistance = useMemo(() => {
-    if (!userLocation) return filteredStores.map(s => ({ store: s, distanceKm: null }));
-    return filteredStores.map(s => {
-      if (!s.coordinates) return { store: s, distanceKm: null };
-      const lat = Number(s.coordinates.latitude);
-      const lon = Number(s.coordinates.longitude);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { store: s, distanceKm: null };
-      return { store: s, distanceKm: haversineKm(userLocation, { lat, lon }) };
-    });
-  }, [filteredStores, userLocation]);
-
   const sortedStores = useMemo(() => {
-    const list = [...storesWithDistance];
+    const list = filteredStores.map(s => ({ store: s }));
     list.sort((a, b) => {
-      // selected store stays on top for better UX
       if (selectedStoreId) {
         const aSel = a.store.id === selectedStoreId;
         const bSel = b.store.id === selectedStoreId;
         if (aSel && !bSel) return -1;
         if (!aSel && bSel) return 1;
       }
-      const ad = a.distanceKm;
-      const bd = b.distanceKm;
-      if (ad == null && bd == null) return a.store.name.localeCompare(b.store.name, 'ru');
-      if (ad == null) return 1;
-      if (bd == null) return -1;
-      return ad - bd;
+      return a.store.name.localeCompare(b.store.name, 'ru');
     });
     return list;
-  }, [storesWithDistance, selectedStoreId]);
+  }, [filteredStores, selectedStoreId]);
 
   useEffect(() => {
     if (!selectedStoreId) return;
@@ -248,23 +217,6 @@ export function StoresContent() {
       el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
   }, [selectedStoreId]);
-
-  const requestGeolocation = () => {
-    setGeoError('');
-    if (!('geolocation' in navigator)) {
-      setGeoError('Геолокация недоступна в этом браузере.');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      pos => {
-        setUserLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude });
-      },
-      err => {
-        setGeoError(err.message || 'Не удалось получить геолокацию.');
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60_000 }
-    );
-  };
 
   // --- Stock block ---
   const [productQuery, setProductQuery] = useState('');
@@ -384,8 +336,12 @@ export function StoresContent() {
                     <p className="text-sm text-foreground-muted">магазинов в РСО-Алания</p>
                   </div>
                   <div className="rounded-2xl border border-border bg-white/70 px-4 py-3 backdrop-blur">
-                    <p className="text-2xl font-semibold text-foreground">9–21</p>
-                    <p className="text-sm text-foreground-muted">работаем ежедневно</p>
+                    <p className="text-2xl font-semibold text-foreground">
+                      {heroSchedule?.title ?? '—'}
+                    </p>
+                    <p className="text-sm text-foreground-muted">
+                      {heroSchedule?.subtitle ?? 'график уточняется'}
+                    </p>
                   </div>
                   <div className="rounded-2xl border border-border bg-white/70 px-4 py-3 backdrop-blur">
                     <p className="text-2xl font-semibold text-foreground">Самовывоз</p>
@@ -400,20 +356,9 @@ export function StoresContent() {
                       heroMapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
                     }
                   >
-                    Найти ближайший магазин <MapPin className="ml-2 h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    className="w-full sm:w-auto"
-                    onClick={requestGeolocation}
-                    title="Покажем расстояние до магазинов, если разрешите геолокацию"
-                  >
-                    Геолокация <Crosshair className="ml-2 h-4 w-4" />
+                    Смотреть на карте <MapPin className="ml-2 h-4 w-4" />
                   </Button>
                 </div>
-                {geoError && (
-                  <p className="mt-2 text-sm text-red-600 dark:text-red-400">{geoError}</p>
-                )}
 
                 <div className="mt-4 md:hidden">
                   <p className="text-sm font-semibold text-foreground">Визит без сюрпризов</p>
@@ -581,7 +526,7 @@ export function StoresContent() {
                   ref={listRef}
                   className="no-scrollbar flex max-md:max-h-none flex-col gap-3 overflow-y-auto pr-0 max-md:px-0 md:max-h-[520px] md:pr-1"
                 >
-                  {sortedStores.map(({ store, distanceKm }) => {
+                  {sortedStores.map(({ store }) => {
                     const open = isOpenNow(store);
                     return (
                       <li
@@ -634,15 +579,10 @@ export function StoresContent() {
                               </p>
                             </div>
                             <div className="shrink-0 text-right">
-                              {distanceKm != null && (
-                                <div className="text-sm font-semibold text-foreground">
-                                  {distanceKm.toFixed(distanceKm < 10 ? 1 : 0)} км
-                                </div>
-                              )}
                               {open != null && (
                                 <div
                                   className={cn(
-                                    'mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                                    'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold',
                                     open
                                       ? 'bg-emerald-50 text-emerald-700'
                                       : 'bg-zinc-100 text-zinc-600'
@@ -674,7 +614,7 @@ export function StoresContent() {
                               onClick={e => e.stopPropagation()}
                             >
                               <a
-                                href={buildYandexRouteUrl(store, userLocation ?? undefined)}
+                                href={buildYandexRouteUrl(store)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                               >
@@ -926,7 +866,7 @@ export function StoresContent() {
                             <div className="mt-4 grid gap-2 sm:grid-cols-2">
                               <Button asChild variant="outline" size="sm" className="w-full">
                                 <a
-                                  href={buildYandexRouteUrl(store, userLocation ?? undefined)}
+                                  href={buildYandexRouteUrl(store)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                 >

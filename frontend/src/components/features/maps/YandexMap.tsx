@@ -120,7 +120,8 @@ export function YandexMap({
           mapInstanceRef.current = new ymaps.Map(mapContainerRef.current, {
             center: mapCenter,
             zoom,
-            controls: ['zoomControl', 'geolocationControl', 'fullscreenControl'],
+            // Без geolocationControl: геолокация пользователя отключена.
+            controls: ['zoomControl', 'fullscreenControl'],
           });
         }
 
@@ -149,9 +150,12 @@ export function YandexMap({
               balloonContentHeader: marker.title ?? '',
               balloonContentBody: marker.description ?? '',
               hintContent: marker.title ?? '',
+              iconCaption: marker.title ?? '',
             },
             {
-              preset: marker.selected ? 'islands#redIcon' : 'islands#greenIcon',
+              preset: marker.selected
+                ? 'islands#redDotIconWithCaption'
+                : 'islands#greenDotIconWithCaption',
             }
           );
           if (onMarkerClick) {

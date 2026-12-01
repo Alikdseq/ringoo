@@ -5,25 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Store } from '@/types';
 import { getStores } from '@/lib/api/services/stores.service';
 import { YandexMap, type YandexMapMarker } from '@/components/features/maps/YandexMap';
-
-const DAY_LABELS: Record<string, string> = {
-  monday: 'Пн',
-  tuesday: 'Вт',
-  wednesday: 'Ср',
-  thursday: 'Чт',
-  friday: 'Пт',
-  saturday: 'Сб',
-  sunday: 'Вс',
-};
-
-function formatWorkingHours(working_hours: Record<string, string> | null): string {
-  if (!working_hours || Object.keys(working_hours).length === 0) return '—';
-  const order = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-  return order
-    .filter(key => working_hours[key])
-    .map(key => `${DAY_LABELS[key] ?? key}: ${working_hours[key]}`)
-    .join(', ');
-}
+import { formatWorkingHours } from '@/lib/stores/workingHours';
 
 function buildBalloon(store: Store): string {
   const addr = [store.city, store.address].filter(Boolean).join(', ');
@@ -101,6 +83,8 @@ export function StoresYandexMap({
       heightClass={heightClass}
       className={className}
       onMarkerClick={onSelectStore}
+      // Каждый магазин — отдельный видимый маркер с подписью.
+      cluster={false}
     />
   );
 }

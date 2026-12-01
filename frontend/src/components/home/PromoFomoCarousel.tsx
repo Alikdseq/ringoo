@@ -94,12 +94,13 @@ function PromoFomoCarouselInner() {
     const fromApi = buildSlidesFromPromotions(promotions);
     if (fromApi.length > 0) return fromApi;
 
+    // Fallback без акций API: тот же сценарий, что у реальных слайдов — страница акций.
     return [
       {
         id: 'm1',
         title: 'Скидка 20% на смартфоны',
         endsAt: '2030-01-01T12:00:00.000Z',
-        href: '/catalog?search=смартфон',
+        href: '/promotions',
         image: null,
         tone: 'mint',
       },
@@ -107,7 +108,7 @@ function PromoFomoCarouselInner() {
         id: 'm2',
         title: '−15% на наушники сегодня',
         endsAt: '2030-01-01T10:00:00.000Z',
-        href: '/catalog?search=наушники',
+        href: '/promotions',
         image: null,
         tone: 'sky',
       },
@@ -115,7 +116,7 @@ function PromoFomoCarouselInner() {
         id: 'm3',
         title: 'Аксессуары по спеццене',
         endsAt: '2030-01-01T08:00:00.000Z',
-        href: '/catalog?search=аксессуары',
+        href: '/promotions',
         image: null,
         tone: 'amber',
       },

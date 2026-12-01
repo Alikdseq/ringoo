@@ -54,7 +54,8 @@ export function PopularNowSection({ initialSamsung, initialIphone }: PopularNowS
       if (s[k]) out.push(s[k]!);
       if (i[k]) out.push(i[k]!);
     }
-    return dedupeById(out);
+    // На главной показываем ровно три карточки, порядок подбора сохраняем.
+    return dedupeById(out).slice(0, 3);
   }, [samsungQ.data, iphoneQ.data]);
 
   const isLoading = results.some(r => r.isPending);
@@ -70,7 +71,7 @@ export function PopularNowSection({ initialSamsung, initialIphone }: PopularNowS
               Популярное сейчас
             </h2>
             <p className="mt-2 text-base text-foreground-muted sm:text-lg">
-              Три новых Samsung и три новых iPhone.
+              Новинки Samsung и iPhone из каталога.
             </p>
           </div>
           <Link
@@ -83,7 +84,7 @@ export function PopularNowSection({ initialSamsung, initialIphone }: PopularNowS
 
         {isLoading ? (
           <div className={PRODUCT_CARD_GRID_CLASS}>
-            {Array.from({ length: 6 }).map((_, idx) => (
+            {Array.from({ length: 3 }).map((_, idx) => (
               <div
                 key={idx}
                 className="h-[360px] animate-pulse rounded-[28px] border border-border bg-white"

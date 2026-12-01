@@ -37,50 +37,27 @@ export function benefitsLead(mode: UiMode): string {
 export type BenefitCopy = { id: string; title: string; subtitle: string };
 
 export function benefitsItems(mode: UiMode): BenefitCopy[] {
-  if (mode === 'svoi') {
-    return [
-      {
-        id: 'delivery',
-        title: 'Доставка бесплатно от 100 ₽',
-        subtitle: 'Привезём куда удобно — домой или на работу.',
-      },
-      {
-        id: 'warranty',
-        title: 'Гарантия 2 года',
-        subtitle: 'Как положено — не отмахнёмся.',
-      },
-      {
-        id: 'official',
-        title: 'Техника «белая»',
-        subtitle: 'Не с серой полки — всё прозрачно.',
-      },
-      {
-        id: 'service',
-        title: 'Сервис рядом',
-        subtitle: 'Поможем и починим — без нервов.',
-      },
-    ];
-  }
+  // Единые рекламные преимущества компании (оба режима UI).
   return [
     {
-      id: 'delivery',
-      title: 'Бесплатная доставка от 100 ₽',
-      subtitle: 'Привезём куда удобно — домой или на работу.',
+      id: 'since',
+      title: 'Работаем с 2011 года',
+      subtitle: mode === 'svoi' ? 'Давно свои — без сюрпризов.' : 'Опыт и надёжность на рынке электроники.',
     },
     {
       id: 'warranty',
-      title: 'Гарантия 2 года',
-      subtitle: 'Официальная гарантия на технику.',
+      title: 'Официальная гарантия',
+      subtitle: mode === 'svoi' ? 'Как положено — не отмахнёмся.' : 'Гарантийные обязательства на технику.',
     },
     {
-      id: 'official',
-      title: 'Официальная техника',
-      subtitle: 'Сертифицированные поставки.',
+      id: 'stores',
+      title: '9 магазинов',
+      subtitle: mode === 'svoi' ? 'Рядом — заходи в гости.' : 'Сеть точек во Владикавказе и республике.',
     },
     {
-      id: 'service',
-      title: 'Сервисный центр',
-      subtitle: 'Поможем с диагностикой и ремонтом.',
+      id: 'delivery',
+      title: 'Доставка за 1 час',
+      subtitle: mode === 'svoi' ? 'Привезём быстро — куда удобно.' : 'Быстрая доставка по городу.',
     },
   ];
 }

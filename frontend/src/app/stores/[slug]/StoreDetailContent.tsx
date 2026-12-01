@@ -14,6 +14,7 @@ import { ProductCard } from '@/components/features/products/ProductCard';
 import { Button } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
 import { PRODUCT_CARD_GRID_CLASS } from '@/lib/theme/spacing';
+import { formatWorkingHours } from '@/lib/stores/workingHours';
 
 const StoresYandexMapDynamic = dynamic(
   () =>
@@ -25,24 +26,6 @@ const StoresYandexMapDynamic = dynamic(
     loading: () => <div className="h-64 w-full animate-pulse rounded-2xl bg-zinc-100 sm:h-80" />,
   }
 );
-
-const DAY_LABELS: Record<string, string> = {
-  monday: 'Пн',
-  tuesday: 'Вт',
-  wednesday: 'Ср',
-  thursday: 'Чт',
-  friday: 'Пт',
-  saturday: 'Сб',
-  sunday: 'Вс',
-};
-
-function formatWorkingHours(working_hours: Record<string, string> | null): string {
-  if (!working_hours || Object.keys(working_hours).length === 0) return '—';
-  return Object.keys(working_hours)
-    .filter(key => working_hours[key])
-    .map(key => `${DAY_LABELS[key] ?? key}: ${working_hours[key]}`)
-    .join(' · ');
-}
 
 interface Props {
   slug: string;

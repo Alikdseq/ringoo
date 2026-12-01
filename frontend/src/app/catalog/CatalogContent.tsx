@@ -745,16 +745,6 @@ function CatalogInner({
           </div>
         </details>
 
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-border bg-zinc-50 px-4 py-3 text-sm text-foreground-muted">
-          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-xs font-semibold text-foreground">
-            i
-          </span>
-          <div>
-            <p>Цены могут меняться в течение дня.</p>
-            <p>Стоимость фиксируется только после внесения оплаты.</p>
-          </div>
-        </div>
-
         <header className="mb-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">

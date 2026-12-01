@@ -9,7 +9,8 @@ from django.db import models
 from django.db.models import F
 from django.utils import timezone
 
-from .utils import generate_unique_manager_slug
+from .utils import generate_unique_manager_slug, generate_unique_store_slug
+from .working_hours import daily_working_hours
 
 
 def store_image_upload_to(instance, filename):
@@ -85,7 +86,7 @@ class Store(models.Model):
         default=dict,
         blank=True,
         verbose_name="Часы работы",
-        help_text='Например: {"monday": "9:00-21:00", "tuesday": "9:00-21:00"}',
+        help_text='Например: {"monday": "10:00-20:00", ...}. Ежедневно или по дням.',
     )
     description = models.TextField(blank=True, verbose_name="Описание")
     meta_title = models.CharField(max_length=255, blank=True, verbose_name="Meta title")
@@ -107,6 +108,14 @@ class Store(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.city})"
+
+    def save(self, *args, **kwargs):
+        # Авто-slug только если пустой — существующие адреса не переписываем.
+        if not (self.slug or "").strip():
+            self.slug = generate_unique_store_slug(self.name, exclude_pk=self.pk)
+        if not self.working_hours:
+            self.working_hours = daily_working_hours()
+        super().save(*args, **kwargs)
 
     def get_absolute_url(self):
         return f"/stores/{self.slug}/"
@@ -331,6 +340,10 @@ class Stock(models.Model):
         out = []
         for sid in order:
             row = buckets[sid]
+            # Покупателю только магазины с положительным доступным остатком
+            # (quantity - reserved); ноль / только резерв / отрицательный — скрываем.
+            if int(row["available_quantity"]) <= 0:
+                continue
             out.append(
                 {
                     "product": row["product"],
@@ -346,6 +359,7 @@ class Stock(models.Model):
         """
         ONEC-010: одна строка на активный магазин с суммой quantity / available
         по всем сериям. Порядок: city, name.
+        Только магазины с available_quantity > 0.
         """
         qs = (
             cls.objects.filter(product_id=product_id, store__is_active=True)
@@ -366,7 +380,11 @@ class Stock(models.Model):
                 order.append(sid)
             buckets[sid]["quantity"] += int(row.quantity)
             buckets[sid]["available_quantity"] += max(0, int(row.quantity) - int(row.reserved_quantity))
-        return [buckets[sid] for sid in order]
+        return [
+            buckets[sid]
+            for sid in order
+            if int(buckets[sid]["available_quantity"]) > 0
+        ]
 
     @classmethod
     def aggregated_public_stock_for_store(cls, store_id) -> list[dict]:
@@ -397,7 +415,11 @@ class Stock(models.Model):
                 order.append(pid)
             buckets[pid]["quantity"] += int(row.quantity)
             buckets[pid]["available_quantity"] += max(0, int(row.quantity) - int(row.reserved_quantity))
-        return [buckets[pid] for pid in order]
+        return [
+            buckets[pid]
+            for pid in order
+            if int(buckets[pid]["available_quantity"]) > 0
+        ]
 
     @classmethod
     def reserve_series_atomic(cls, product_id, store_id, series_id, amount=1):

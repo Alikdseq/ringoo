@@ -6,12 +6,15 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.stores.models import Store, StoreImage
+from apps.stores.utils import generate_unique_store_slug
 from config.public_urls import absolute_media_url
 
 from ..permissions import RINGOO_GROUP_STORES, admin_permissions
 
 
 class StoreAdminSerializer(serializers.ModelSerializer):
+    slug = serializers.SlugField(required=False, allow_blank=True)
+
     class Meta:
         model = Store
         fields = (
@@ -36,6 +39,20 @@ class StoreAdminSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = ("id", "created_at", "updated_at")
+
+    def create(self, validated_data):
+        slug = (validated_data.pop("slug", None) or "").strip()
+        if slug:
+            validated_data["slug"] = slug
+        else:
+            validated_data["slug"] = generate_unique_store_slug(validated_data.get("name", ""))
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        # Пустой slug в PATCH не затирает существующий (сохраняем старые URL).
+        if "slug" in validated_data and not str(validated_data.get("slug") or "").strip():
+            validated_data.pop("slug")
+        return super().update(instance, validated_data)
 
 
 class StoreAdminListView(ListAPIView):
@@ -103,14 +120,21 @@ class StoreImageAdminListCreateView(CreateAPIView, ListAPIView):
 
 
 class StoreImageAdminUpdateDeleteView(UpdateAPIView):
+    """PATCH/DELETE фото магазина: только если image.store_id == store_id из URL."""
+
     permission_classes = admin_permissions(RINGOO_GROUP_STORES)
-    queryset = StoreImage.objects.all()
     serializer_class = StoreImageAdminSerializer
     http_method_names = ["patch", "delete"]
     lookup_url_kwarg = "pk"
     lookup_field = "pk"
 
+    def get_queryset(self):
+        return StoreImage.objects.filter(store_id=self.kwargs["store_id"])
+
     def delete(self, request, *args, **kwargs):
         instance = self.get_object()
+        # get_queryset уже сужает по store_id; явная проверка на случай обхода.
+        if str(instance.store_id) != str(self.kwargs["store_id"]):
+            return Response(status=status.HTTP_404_NOT_FOUND)
         instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
