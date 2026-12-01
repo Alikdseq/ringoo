@@ -6,6 +6,10 @@
 const STACK_KEY = 'ringoo_catalog_nav_stack';
 const RETURN_KEY = 'ringoo_catalog_return_url';
 const SCROLL_PREFIX = 'ringoo_catalog_scroll:';
+/** Один раз открыть каталог с верха (PDP «Назад» / вход снаружи каталога). */
+const FORCE_TOP_KEY = 'ringoo_catalog_force_top';
+/** Один раз восстановить scrollY (кнопка «Назад» внутри каталога). */
+const RESTORE_ONCE_KEY = 'ringoo_catalog_restore_once';
 const MAX_STACK = 40;
 
 export function isCatalogPath(pathname: string): boolean {
@@ -99,9 +103,88 @@ export function saveCatalogScroll(url: string, y: number): void {
   }
 }
 
+export function clearCatalogScroll(url: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem(`${SCROLL_PREFIX}${url}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Следующий заход в каталог — только с scrollY=0 (после «Назад» с карточки товара). */
+export function markCatalogOpenAtTop(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(FORCE_TOP_KEY, '1');
+  } catch {
+    /* ignore */
+  }
+}
+
+/** true один раз, если был markCatalogOpenAtTop(); флаг снимается. */
+export function consumeCatalogOpenAtTop(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (sessionStorage.getItem(FORCE_TOP_KEY) !== '1') return false;
+    sessionStorage.removeItem(FORCE_TOP_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Следующий заход в каталог — восстановить сохранённый scrollY (только внутри каталога). */
+export function markCatalogRestoreScroll(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(RESTORE_ONCE_KEY, '1');
+  } catch {
+    /* ignore */
+  }
+}
+
+/** true один раз, если был markCatalogRestoreScroll(); флаг снимается. */
+export function consumeCatalogRestoreScroll(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (sessionStorage.getItem(RESTORE_ONCE_KEY) !== '1') return false;
+    sessionStorage.removeItem(RESTORE_ONCE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function scrollCatalogToTop(): void {
+  const toTop = () => window.scrollTo({ top: 0, behavior: 'auto' });
+  // Сразу + следующий кадр: перекрыть восстановление scroll у Next/router cache.
+  toTop();
+  requestAnimationFrame(() => {
+    toTop();
+    requestAnimationFrame(toTop);
+  });
+}
+
+/**
+ * Применить отложенный scroll-intent:
+ * - force-top → scrollY=0;
+ * - restore-once → сохранённый Y;
+ * - иначе ничего (не трогаем stale sessionStorage и не мешаем фильтрам).
+ */
 export function restoreCatalogScroll(url: string): void {
   if (typeof window === 'undefined') return;
   try {
+    if (consumeCatalogOpenAtTop()) {
+      // Сбросить чужой restore-once, если остался в sessionStorage.
+      consumeCatalogRestoreScroll();
+      clearCatalogScroll(url);
+      scrollCatalogToTop();
+      return;
+    }
+    if (!consumeCatalogRestoreScroll()) {
+      return;
+    }
     const raw = sessionStorage.getItem(`${SCROLL_PREFIX}${url}`);
     if (raw == null) return;
     const y = Number(raw);

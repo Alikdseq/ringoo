@@ -5,9 +5,12 @@ import { ArrowLeft } from 'lucide-react';
 import { cn } from '@/lib/theme/utils';
 import {
   catalogLocationKey,
+  clearCatalogScroll,
   getCatalogReturnUrl,
   isCatalogPath,
   isProductPath,
+  markCatalogOpenAtTop,
+  markCatalogRestoreScroll,
   peekPreviousCatalogUrl,
   popCatalogBackTarget,
   saveCatalogScroll,
@@ -36,22 +39,24 @@ export function CatalogBackButton({
   const searchParams = useSearchParams();
 
   const handleClick = () => {
-    if (typeof window !== 'undefined') {
-      const current = catalogLocationKey(pathname, searchParams.toString());
-      saveCatalogScroll(current, window.scrollY);
-    }
-
     if (isProductPath(pathname)) {
-      const ret = getCatalogReturnUrl();
-      router.push(ret || fallbackHref);
+      // С карточки товара — всегда в начало каталога, без restore старого scrollY.
+      const ret = getCatalogReturnUrl() || fallbackHref;
+      clearCatalogScroll(ret);
+      markCatalogOpenAtTop();
+      router.push(ret);
       return;
     }
 
     if (isCatalogPath(pathname)) {
       const current = catalogLocationKey(pathname, searchParams.toString());
+      if (typeof window !== 'undefined') {
+        saveCatalogScroll(current, window.scrollY);
+      }
       const prev = peekPreviousCatalogUrl(current);
       if (prev) {
         popCatalogBackTarget(current);
+        markCatalogRestoreScroll();
         router.push(prev);
         return;
       }

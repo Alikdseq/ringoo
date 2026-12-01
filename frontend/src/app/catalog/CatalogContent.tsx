@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useInView } from 'react-intersection-observer';
@@ -42,6 +42,8 @@ import { PageContainer } from '@/components/layout/PageContainer';
 import { CATALOG_PRODUCT_CARD_GRID_CLASS } from '@/lib/theme/spacing';
 import {
   catalogLocationKey,
+  isCatalogPath,
+  markCatalogOpenAtTop,
   rememberCatalogLocation,
   restoreCatalogScroll,
 } from '@/lib/catalog/catalogNav';
@@ -423,20 +425,26 @@ function CatalogInner({
     model || minUrl || maxUrl || urlSearch.trim() || inStock || storeSlug || ratingMin
   );
 
+  // Пустой SSR fallback (throttle/ошибка) не должен блокировать клиентский refetch.
+  const ssrProductsPage =
+    initialProductsPage && (initialProductsPage.results?.length ?? 0) > 0
+      ? initialProductsPage
+      : undefined;
+
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isError, error } =
     useProducts(filters, {
       initialData:
-        initialProductsPage &&
+        ssrProductsPage &&
         !hasExtraFilters &&
         !urlSearch.trim() &&
         !category &&
         ordering === 'popular'
-          ? { pages: [initialProductsPage], pageParams: [1] }
+          ? { pages: [ssrProductsPage], pageParams: [1] }
           : categorySlugFromPath &&
-              initialProductsPage &&
+              ssrProductsPage &&
               !hasExtraFilters &&
               ordering === 'popular'
-            ? { pages: [initialProductsPage], pageParams: [1] }
+            ? { pages: [ssrProductsPage], pageParams: [1] }
             : undefined,
     });
 
@@ -463,9 +471,18 @@ function CatalogInner({
   const catalogBackFallback =
     trail.length > 1 ? categoryPageHref(trail[trail.length - 2].slug) : '/catalog';
 
+  const prevCatalogPathnameRef = useRef<string | null>(null);
+
   useEffect(() => {
+    const url = catalogLocationKey(pathname, searchParams.toString());
+    const prevPathname = prevCatalogPathnameRef.current;
+    // Главная → /catalog и любой вход извне: всегда верх, без stale scrollY / Next cache.
+    if (prevPathname === null || !isCatalogPath(prevPathname)) {
+      markCatalogOpenAtTop();
+    }
     rememberCatalogLocation(pathname, searchParams.toString());
-    restoreCatalogScroll(catalogLocationKey(pathname, searchParams.toString()));
+    restoreCatalogScroll(url);
+    prevCatalogPathnameRef.current = pathname;
   }, [pathname, searchParams]);
 
   const mainSections = useMemo(() => {
@@ -796,6 +813,14 @@ function CatalogInner({
           </div>
         )}
 
+        {/* Выше сетки товаров: подгрузка страниц не сдвигает форму из видимой области. */}
+        <div
+          id="missing-product-request"
+          className="mb-8 scroll-mt-24 space-y-4 rounded-xl border border-border bg-white p-4 shadow-sm sm:p-5"
+        >
+          <MissingProductForm />
+        </div>
+
         <div className="flex gap-4 lg:gap-6">
           <aside className="hidden w-[220px] shrink-0 xl:w-[240px] lg:block">
             <div className="sticky top-4 rounded-xl border border-border bg-white p-3 shadow-sm xl:p-4">
@@ -973,11 +998,7 @@ function CatalogInner({
           </section>
         )}
 
-        <div
-          id="missing-product-request"
-          className="mt-12 scroll-mt-24 space-y-6 border-t border-border pt-10"
-        >
-          <MissingProductForm />
+        <div className="mt-12 space-y-6 border-t border-border pt-10">
           <div className="rounded-xl border border-border bg-white p-4 shadow-sm">
             <h2 className="mb-3 hidden text-base font-semibold text-foreground sm:block">
               О каталоге Ringoo
