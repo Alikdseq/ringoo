@@ -7,6 +7,8 @@ export type HomePageHeroSideCategory = {
   label: string;
   slug: string;
   href: string;
+  /** Пока категории API не резолвнуты — кнопка не кликабельна */
+  pending?: boolean;
   /** Опционально: URL картинки фона кнопки (например /categories/iphone.webp) */
   backgroundImage?: string;
 };

@@ -34,19 +34,19 @@
       "route": "Маршрут"
     },
     "heroSideCategoriesLeft": [
-      { "label": "iPhone", "slug": "iphone", "href": "/catalog?category=iphone" },
-      { "label": "Huawei", "slug": "huawei", "href": "/catalog?category=huawei" },
-      { "label": "Realme", "slug": "realme", "href": "/catalog?category=realme" }
+      { "label": "Айфоны", "slug": "iphones", "href": "/catalog/category/apple-2" },
+      { "label": "Samsung", "slug": "samsung", "href": "/catalog/category/samsung-2" },
+      { "label": "Xiaomi", "slug": "xiaomi", "href": "/catalog/category/xiaomi-2" }
     ],
     "heroSideCategoriesRight": [
-      { "label": "Samsung", "slug": "samsung", "href": "/catalog?category=samsung" },
-      { "label": "Xiaomi", "slug": "xiaomi", "href": "/catalog?category=xiaomi" },
-      { "label": "Tecno", "slug": "tecno", "href": "/catalog?category=tecno" }
+      { "label": "Бытовая техника", "slug": "appliances", "href": "/catalog/category/6" },
+      { "label": "Наушники", "slug": "headphones", "href": "/catalog/category/31" },
+      { "label": "Смарт-часы", "slug": "smartwatches", "href": "/catalog/category/33smart" }
     ],
     "heroFullWidthCategory": {
-      "label": "Infinix",
-      "slug": "infinix",
-      "href": "/catalog?category=infinix"
+      "label": "Дополнительные аккумуляторы",
+      "slug": "powerbanks",
+      "href": "/catalog/category/32"
     },
     "hero": {
       "block1Note": "Блок херо: финальная вёрстка (видео/Зина и Бола) — по макету из Figma."

@@ -70,6 +70,15 @@ def autocomplete_cache_key(q: str) -> str:
     return f"products_autocomplete:v{version}:{h}"
 
 
-def apply_public_cache_headers(response: Response, *, max_age: int = 60, swr: int = 300) -> Response:
-    response["Cache-Control"] = f"public, max-age={max_age}, stale-while-revalidate={swr}"
+def apply_public_cache_headers(
+    response: Response,
+    *,
+    max_age: int = 60,
+    swr: int = 300,
+    no_store: bool = False,
+) -> Response:
+    if no_store:
+        response["Cache-Control"] = "no-store"
+    else:
+        response["Cache-Control"] = f"public, max-age={max_age}, stale-while-revalidate={swr}"
     return response

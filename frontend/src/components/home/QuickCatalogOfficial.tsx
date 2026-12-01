@@ -18,6 +18,7 @@ import {
 
 const SLUG_GRADIENTS: Record<string, string> = {
   iphone: 'bg-[linear-gradient(145deg,#0f172a_0%,#14532d_38%,#16a34a_72%,#22c55e_100%)]',
+  iphones: 'bg-[linear-gradient(145deg,#0f172a_0%,#14532d_38%,#16a34a_72%,#22c55e_100%)]',
   huawei: 'bg-[linear-gradient(145deg,#1e1b4b_0%,#7c3aed_45%,#a855f7_100%)]',
   realme: 'bg-[linear-gradient(145deg,#0c4a6e_0%,#0284c7_50%,#38bdf8_100%)]',
   samsung: 'bg-[linear-gradient(145deg,#042f2e_0%,#0d9488_35%,#059669_65%,#34d399_100%)]',
@@ -40,6 +41,72 @@ function OfficialHeroCategoryButton({
   wide?: boolean;
 }) {
   const bgSrc = quickCatalogBackgroundForSlug(item.slug);
+  const ready = Boolean(item.href) && !item.pending;
+
+  const shell = (
+    <div
+      className={cn(
+        QUICK_CATALOG_SHELL_CLASS,
+        compact
+          ? 'min-h-[4.5rem] sm:min-h-[5rem]'
+          : wide
+            ? 'min-h-[4.5rem] sm:min-h-[5.5rem]'
+            : 'min-h-[8rem]',
+        !ready && 'opacity-70'
+      )}
+    >
+      {bgSrc ? (
+        <>
+          <Image
+            src={bgSrc}
+            alt=""
+            fill
+            sizes={
+              wide
+                ? '(max-width: 1024px) 100vw, 33vw'
+                : compact
+                  ? '(max-width: 1024px) 45vw, 18vw'
+                  : '(max-width: 1024px) 45vw, 22vw'
+            }
+            className={QUICK_CATALOG_IMAGE_CLASS}
+            priority={item.slug === 'iphone' || item.slug === 'iphones'}
+          />
+          <div className={QUICK_CATALOG_GLOW_CLASS} aria-hidden />
+          <div className={QUICK_CATALOG_LIGHT_OVERLAY_CLASS} aria-hidden />
+          <div className={QUICK_CATALOG_SCRIM_CLASS} aria-hidden />
+          <div className={QUICK_CATALOG_FROST_CLASS} aria-hidden />
+        </>
+      ) : (
+        <div className={cn('absolute inset-0', gradientForSlug(item.slug))} aria-hidden />
+      )}
+
+      <span
+        className={cn(
+          QUICK_CATALOG_LABEL_CLASS,
+          wide
+            ? 'text-xl sm:text-2xl lg:text-3xl'
+            : compact
+              ? 'text-base sm:text-lg'
+              : 'text-xl sm:text-2xl'
+        )}
+      >
+        {item.label}
+      </span>
+    </div>
+  );
+
+  if (!ready) {
+    return (
+      <div
+        className="block h-full w-full min-h-0 flex-1 cursor-wait"
+        aria-busy="true"
+        aria-disabled="true"
+        aria-label={`Загрузка категории «${item.label}»`}
+      >
+        {shell}
+      </div>
+    );
+  }
 
   return (
     <Link
@@ -48,54 +115,7 @@ function OfficialHeroCategoryButton({
       className="group block h-full w-full min-h-0 flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
       aria-label={`Перейти в категорию «${item.label}»`}
     >
-      <div
-        className={cn(
-          QUICK_CATALOG_SHELL_CLASS,
-          compact
-            ? 'min-h-[4.5rem] sm:min-h-[5rem]'
-            : wide
-              ? 'min-h-[4.5rem] sm:min-h-[5.5rem]'
-              : 'min-h-[8rem]'
-        )}
-      >
-        {bgSrc ? (
-          <>
-            <Image
-              src={bgSrc}
-              alt=""
-              fill
-              sizes={
-                wide
-                  ? '(max-width: 1024px) 100vw, 33vw'
-                  : compact
-                    ? '(max-width: 1024px) 45vw, 18vw'
-                    : '(max-width: 1024px) 45vw, 22vw'
-              }
-              className={QUICK_CATALOG_IMAGE_CLASS}
-              priority={item.slug === 'iphone'}
-            />
-            <div className={QUICK_CATALOG_GLOW_CLASS} aria-hidden />
-            <div className={QUICK_CATALOG_LIGHT_OVERLAY_CLASS} aria-hidden />
-            <div className={QUICK_CATALOG_SCRIM_CLASS} aria-hidden />
-            <div className={QUICK_CATALOG_FROST_CLASS} aria-hidden />
-          </>
-        ) : (
-          <div className={cn('absolute inset-0', gradientForSlug(item.slug))} aria-hidden />
-        )}
-
-        <span
-          className={cn(
-            QUICK_CATALOG_LABEL_CLASS,
-            wide
-              ? 'text-xl sm:text-2xl lg:text-3xl'
-              : compact
-                ? 'text-base sm:text-lg'
-                : 'text-xl sm:text-2xl'
-          )}
-        >
-          {item.label}
-        </span>
-      </div>
+      {shell}
     </Link>
   );
 }

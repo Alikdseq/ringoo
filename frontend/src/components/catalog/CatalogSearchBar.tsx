@@ -37,11 +37,16 @@ export function CatalogSearchBar({
     return () => window.clearTimeout(t);
   }, [value]);
 
-  const { data: results = [], isLoading } = useQuery({
+  const {
+    data: results = [],
+    isLoading,
+    isError,
+  } = useQuery({
     queryKey: ['products', 'catalog-autocomplete', debounced],
     queryFn: () => getProductAutocomplete(debounced),
     enabled: debounced.length >= MIN_LENGTH,
     staleTime: 60_000,
+    retry: 1,
   });
 
   useEffect(() => {
@@ -106,6 +111,10 @@ export function CatalogSearchBar({
         <div className="absolute left-0 right-0 z-30 mt-2 w-full min-w-0 rounded-2xl border border-border bg-white p-2 shadow-lg">
           {isLoading ? (
             <p className="px-3 py-4 text-sm text-foreground-muted">Поиск…</p>
+          ) : isError ? (
+            <p className="px-3 py-4 text-sm text-foreground-muted">
+              Не удалось загрузить подсказки. Попробуйте ещё раз.
+            </p>
           ) : results.length === 0 ? (
             <p className="px-3 py-4 text-sm text-foreground-muted">Ничего не найдено</p>
           ) : (

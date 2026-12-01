@@ -22,7 +22,6 @@ export default function AdminProductsPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
-  const [brand, setBrand] = useState('');
   const [isActive, setIsActive] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [isPriceModalOpen, setIsPriceModalOpen] = useState(false);
@@ -35,7 +34,6 @@ export default function AdminProductsPage() {
     page,
     search: search || undefined,
     category: category || undefined,
-    brand: brand || undefined,
     is_active: isActive || undefined,
   };
 
@@ -204,20 +202,6 @@ export default function AdminProductsPage() {
           </div>
 
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-zinc-500">Бренд</label>
-            <input
-              type="text"
-              value={brand}
-              onChange={e => {
-                setBrand(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Например, Apple"
-              className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div className="space-y-1">
             <label className="block text-xs font-medium text-zinc-500">Статус</label>
             <select
               value={isActive}
@@ -258,7 +242,6 @@ export default function AdminProductsPage() {
             size="sm"
             onClick={() => {
               setCategory('');
-              setBrand('');
               setIsActive('');
               setSearch('');
               setPage(1);

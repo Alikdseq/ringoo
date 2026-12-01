@@ -439,7 +439,7 @@ function ProductOfDayImageGallery({
 }
 
 function ProductOfDayProductBlock({ product }: { product: Product }) {
-  const timeLeft = usePromoCountdown(endOfTodayISO());
+  const timeLeft = usePromotionCountdown(endOfTodayISO());
   const hasImages = (product.images ?? []).some(img => img.image);
   const displayPrice = resolveProductDisplayPrice(product);
 

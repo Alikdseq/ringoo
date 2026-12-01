@@ -250,7 +250,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     image: ringoo-celery-beat:${RINGOO_IMAGE_TAG:-prod}
-    command: celery -A config.celery beat --loglevel=info
+    command: celery -A config.celery beat --loglevel=info --schedule=/app/logs/celerybeat-schedule
     volumes: !override
       - logs_volume:/app/logs
     env_file: !override

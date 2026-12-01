@@ -86,6 +86,10 @@ for _canonical, _variants in BRAND_SEARCH_ALIASES.items():
         SEARCH_SYNONYM_PAIRS.append((_v, _canonical))
     SEARCH_SYNONYM_PAIRS.append((_canonical, _canonical))
 
+# Короткие алиасы (< 5) не добавляем в расширенный набор, если пользователь
+# их сам не ввёл — иначе «самс» шумит в выдаче при запросе «Самсунг».
+_MIN_EXPANDED_TERM_LEN = 5
+
 
 def get_search_terms(raw: str) -> list[str]:
     """
@@ -99,19 +103,30 @@ def get_search_terms(raw: str) -> list[str]:
     seen = {base.lower()}
     terms = [base]
     lower = base.lower()
+    user_tokens = {t for t in lower.split() if t}
+
+    def _add(term: str) -> None:
+        key = term.lower()
+        if key in seen:
+            return
+        # Всегда оставляем то, что пользователь реально набрал.
+        if key in user_tokens or key == lower:
+            seen.add(key)
+            terms.append(term)
+            return
+        if len(key) < _MIN_EXPANDED_TERM_LEN:
+            return
+        seen.add(key)
+        terms.append(term)
 
     for a, b in SEARCH_SYNONYM_PAIRS:
         a_l, b_l = a.lower(), b.lower()
         if len(a_l) < 2 or len(b_l) < 2:
             continue
         if a_l in lower:
-            if b_l not in seen:
-                seen.add(b_l)
-                terms.append(b)
+            _add(b)
         if b_l in lower:
-            if a_l not in seen:
-                seen.add(a_l)
-                terms.append(a)
+            _add(a)
 
     # Отдельные токены запроса (например «samsung s26»)
     for token in lower.split():
@@ -119,12 +134,8 @@ def get_search_terms(raw: str) -> list[str]:
             continue
         for canonical, variants in BRAND_SEARCH_ALIASES.items():
             if token == canonical or token in variants:
-                if canonical not in seen:
-                    seen.add(canonical)
-                    terms.append(canonical)
+                _add(canonical)
                 for v in variants:
-                    if v not in seen:
-                        seen.add(v)
-                        terms.append(v)
+                    _add(v)
 
     return terms

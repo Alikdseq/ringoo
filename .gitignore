@@ -154,3 +154,7 @@ integration1CandKassa/
 *.bak
 *.swp
 *~
+
+# Local 1C exports and server backups
+/onec_exports/
+*.bak-*

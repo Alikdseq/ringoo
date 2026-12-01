@@ -31,6 +31,7 @@ from .cache_utils import (
 )
 from .catalog_filters import aggregate_product_models, apply_catalog_filters
 from .models import Category, Product, ProductColor, ProductImage
+from .search_relevance import EXPLICIT_CATALOG_ORDERINGS, order_by_search_relevance
 from .search_synonyms import get_search_terms
 from .serializers import (
     CategorySerializer,
@@ -164,10 +165,10 @@ class ProductListView(ListAPIView):
         )
         cached = cache.get(cache_key)
         if cached is not None:
-            return apply_public_cache_headers(Response(cached))
+            return apply_public_cache_headers(Response(cached), no_store=True)
         response = super().list(request, *args, **kwargs)
         cache.set(cache_key, response.data, timeout=timeout)
-        return apply_public_cache_headers(response)
+        return apply_public_cache_headers(response, no_store=True)
 
     def get_queryset(self):
         # Сортировка; для совместимости с cursor пагинацией основной порядок -created_at, id
@@ -205,10 +206,13 @@ class ProductListView(ListAPIView):
                     ),
                 ),
             )
-            .order_by(*base_order)
         )
 
-        return apply_catalog_filters(qs, self.request.query_params)
+        qs = apply_catalog_filters(qs, self.request.query_params)
+        search = (self.request.query_params.get("search") or "").strip()
+        if search and order not in EXPLICIT_CATALOG_ORDERINGS:
+            return order_by_search_relevance(qs, search, base_order)
+        return qs.order_by(*base_order)
 
 
 class ProductModelsListView(APIView):
@@ -308,8 +312,9 @@ class ProductAutocompleteView(APIView):
                         "sort_order", "created_at"
                     ),
                 ),
-            )[:10]
+            )
         )
+        qs = order_by_search_relevance(qs, q, ("title", "id"))[:10]
         serializer = ProductAutocompleteSerializer(qs, many=True)
         data = serializer.data
         cache.set(cache_key, data, timeout=60)
@@ -362,7 +367,7 @@ class ProductDetailView(RetrieveAPIView):
         timeout = getattr(settings, "CACHE_TIMEOUT_PRODUCTS_LIST", 300)
         cached = cache.get(cache_key)
         if cached is not None:
-            return apply_public_cache_headers(Response(cached))
+            return apply_public_cache_headers(Response(cached), no_store=True)
         response = super().retrieve(request, *args, **kwargs)
         cache.set(cache_key, response.data, timeout=timeout)
-        return apply_public_cache_headers(response)
+        return apply_public_cache_headers(response, no_store=True)

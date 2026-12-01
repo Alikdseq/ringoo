@@ -83,11 +83,23 @@ class ProductAdmin(admin.ModelAdmin):
         "is_featured",
         "created_at",
     )
+    # brand остаётся в БД/импорте/поиске, но скрыт в форме карточки товара.
+    exclude = ("brand",)
     search_fields = ("title", "slug", "sku", "brand", "onec_code")
     list_filter = ("is_active", "is_featured", "category")
     prepopulated_fields = {"slug": ("title",)}
     readonly_fields = ("id", "created_at", "updated_at")
     inlines = [ProductColorInline, ProductImageInline, ProductSpecInline]
+
+    def get_search_results(self, request, queryset, search_term):
+        """Совпадение в начале title выше остальных (как на витрине)."""
+        queryset, use_distinct = super().get_search_results(request, queryset, search_term)
+        term = (search_term or "").strip()
+        if term:
+            from .search_relevance import order_by_search_relevance
+
+            queryset = order_by_search_relevance(queryset, term, ("title", "id"))
+        return queryset, use_distinct
 
     def get_readonly_fields(self, request, obj=None):
         base = list(super().get_readonly_fields(request, obj))

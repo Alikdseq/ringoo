@@ -33,7 +33,7 @@ export function useProducts(
     queryKey: ['products', filters],
     queryFn: ({ pageParam }) => getProducts({ ...filters, page: pageParam as number }),
     initialPageParam: 1,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 1000,
     getNextPageParam: (lastPage, allPages) => {
       const loaded = allPages.reduce((acc, p) => acc + p.results.length, 0);
       if (loaded >= lastPage.count) return undefined;

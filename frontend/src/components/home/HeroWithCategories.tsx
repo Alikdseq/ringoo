@@ -23,14 +23,55 @@ import {
   QuickCatalogOfficialMobile,
 } from '@/components/home/QuickCatalogOfficial';
 import { BLUR_DATA_URL } from '@/lib/performance/blur-placeholders';
+import { useCategories } from '@/lib/hooks/useProducts';
+import {
+  categoryPageHref,
+  shortcutById,
+  shortcutHref,
+} from '@/lib/catalog/mainShortcuts';
+
+function resolveHeroItem(
+  item: HomePageHeroSideCategory,
+  categories: Parameters<typeof shortcutHref>[1],
+  categoriesReady: boolean
+): HomePageHeroSideCategory {
+  const shortcut = shortcutById(item.slug);
+  if (!shortcut) return { ...item, pending: !categoriesReady };
+  if (!categoriesReady) {
+    return { ...item, href: '', pending: true };
+  }
+  const href = shortcutHref(shortcut, categories, categoryPageHref);
+  return {
+    ...item,
+    href: href ?? '',
+    pending: !href,
+  };
+}
 
 export function HeroWithCategories() {
   const { mode } = useUiMode();
   const homeCopy = useHomePageCopy();
   const quickCatalog = homeCopy.quickCatalog;
-  const heroLeft = homeCopy.heroSideCategoriesLeft ?? [];
-  const heroRight = homeCopy.heroSideCategoriesRight ?? [];
-  const heroFull = homeCopy.heroFullWidthCategory;
+  const { data: categories = [], isLoading: categoriesLoading, isFetched } = useCategories();
+  const categoriesReady = isFetched && !categoriesLoading;
+  const heroLeftRaw = homeCopy.heroSideCategoriesLeft ?? [];
+  const heroRightRaw = homeCopy.heroSideCategoriesRight ?? [];
+  const heroFullRaw = homeCopy.heroFullWidthCategory;
+
+  const heroLeft = useMemo(
+    () => heroLeftRaw.map(item => resolveHeroItem(item, categories, categoriesReady)),
+    [heroLeftRaw, categories, categoriesReady]
+  );
+  const heroRight = useMemo(
+    () => heroRightRaw.map(item => resolveHeroItem(item, categories, categoriesReady)),
+    [heroRightRaw, categories, categoriesReady]
+  );
+  const heroFull = useMemo(
+    () =>
+      heroFullRaw ? resolveHeroItem(heroFullRaw, categories, categoriesReady) : undefined,
+    [heroFullRaw, categories, categoriesReady]
+  );
+
   const ref = useRef<HTMLElement>(null);
   const ringik = useRingikIntersectionTrigger(ref, 'home_categories_peeking_v2', {
     bubbleMs: 1400,
@@ -50,12 +91,12 @@ export function HeroWithCategories() {
     fullWidth?: HomePageHeroSideCategory;
   } | null => {
     if (!showOfficialHero || !heroFull) return null;
-    const iphone = heroLeft.find(c => c.slug === 'iphone');
+    const iphone = heroLeft.find(c => c.slug === 'iphone' || c.slug === 'iphones');
     if (!iphone) {
       return { left: heroLeft, fullWidth: heroFull };
     }
     return {
-      left: [heroFull, ...heroLeft.filter(c => c.slug !== 'iphone')],
+      left: [heroFull, ...heroLeft.filter(c => c.slug !== iphone.slug)],
       fullWidth: iphone,
     };
   }, [showOfficialHero, heroFull, heroLeft]);

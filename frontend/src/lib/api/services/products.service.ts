@@ -1,5 +1,5 @@
 import { apiClient } from '@/lib/api/client';
-import { fetchInternalJson } from '@/lib/api/server-fetch';
+import { fetchInternalJson, type ServerFetchInit } from '@/lib/api/server-fetch';
 import { getApiV1BaseUrl } from '@/lib/site-url';
 import type { Category, PaginatedResponse, Product, ProductDetail } from '@/types';
 
@@ -115,15 +115,20 @@ const EMPTY_PRODUCTS: PaginatedResponse<Product> = {
   results: [],
 };
 
-async function fetchServerJson<T>(url: string, fallback: T): Promise<T> {
-  return fetchInternalJson(url, fallback, { next: { revalidate: SERVER_REVALIDATE } });
+async function fetchServerJson<T>(
+  url: string,
+  fallback: T,
+  init: ServerFetchInit = { next: { revalidate: SERVER_REVALIDATE } }
+): Promise<T> {
+  return fetchInternalJson(url, fallback, init);
 }
 
 export async function fetchProductDetailServer(slug: string): Promise<ProductDetail | null> {
   const base = getApiV1BaseUrl();
   return fetchServerJson<ProductDetail | null>(
     `${base}/products/products/${encodeURIComponent(slug)}/`,
-    null
+    null,
+    { cache: 'no-store' }
   );
 }
 
@@ -176,7 +181,8 @@ export async function fetchProductsServer(
 
   return fetchServerJson<PaginatedResponse<Product>>(
     `${base}/products/products/?${params.toString()}`,
-    EMPTY_PRODUCTS
+    EMPTY_PRODUCTS,
+    { cache: 'no-store' }
   );
 }
 

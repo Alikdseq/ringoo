@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactElement } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -27,6 +27,7 @@ import { DualPrice } from '@/components/features/products/DualPrice';
 import { mergeColorGroups } from '@/lib/product-colors';
 import { ProductColorPicker } from '@/components/features/products/ProductColorPicker';
 import { PageContainer } from '@/components/layout/PageContainer';
+import { CatalogBackButton } from '@/components/catalog/CatalogBackButton';
 
 const ProductMediaArea = dynamic(
   () =>
@@ -140,8 +141,19 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
     product.availability_status === 'out_of_stock' ||
     (selectedStoreAvailable !== null && selectedStoreAvailable <= 0);
 
+  const catalogFallback = product.category?.slug
+    ? `/catalog/category/${encodeURIComponent(product.category.slug)}`
+    : '/catalog';
+
   return (
     <>
+      <Suspense fallback={null}>
+        <CatalogBackButton
+          variant="floating"
+          fallbackHref={catalogFallback}
+          className="lg:bottom-8"
+        />
+      </Suspense>
       <PageContainer wide className="pb-24 py-6 lg:pb-6">
         <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[1fr_1fr] lg:gap-10">
           <div className="min-w-0 w-full overflow-hidden">
