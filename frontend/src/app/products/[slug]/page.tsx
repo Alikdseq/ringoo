@@ -9,9 +9,22 @@ interface PageProps {
 
 export default async function ProductPage({ params }: PageProps) {
   const { slug } = await params;
-  const product = await fetchProductDetailServer(slug);
+  const result = await fetchProductDetailServer(slug);
 
-  if (!product || product.is_active === false) {
+  // Реальный HTTP 404 от API — настоящая страница 404.
+  if (result.state === 'not_found') {
+    notFound();
+  }
+
+  // 429 / 5xx / сеть: не маскируем под 404 — клиент догрузит через /api/v1.
+  if (result.state === 'unavailable') {
+    return <ProductPageClient slug={slug} />;
+  }
+
+  const product = result.product;
+
+  // Явно неактивный товар — настоящий 404.
+  if (product.is_active === false) {
     notFound();
   }
 

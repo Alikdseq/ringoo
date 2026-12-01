@@ -27,6 +27,10 @@ export function buildInternalDjangoFetchInit(init: ServerFetchInit = {}): Server
   }
   if (usesInternalDjangoHttp()) {
     headers.set('X-Forwarded-Proto', 'https');
+    // Как в healthcheck web-контейнера: явный Host без порта для ALLOWED_HOSTS.
+    if (!headers.has('Host')) {
+      headers.set('Host', 'web');
+    }
   }
 
   let signal = rest.signal;

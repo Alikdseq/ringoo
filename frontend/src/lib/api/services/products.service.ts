@@ -1,7 +1,18 @@
+import { cache } from 'react';
 import { apiClient } from '@/lib/api/client';
-import { fetchInternalJson, type ServerFetchInit } from '@/lib/api/server-fetch';
+import {
+  buildInternalDjangoFetchInit,
+  fetchInternalJson,
+  type ServerFetchInit,
+} from '@/lib/api/server-fetch';
 import { getApiV1BaseUrl } from '@/lib/site-url';
 import type { Category, PaginatedResponse, Product, ProductDetail } from '@/types';
+
+/** Результат SSR-загрузки карточки: отличаем реальный 404 от 429/5xx/сети. */
+export type ProductDetailServerFetch =
+  | { state: 'found'; product: ProductDetail }
+  | { state: 'not_found' }
+  | { state: 'unavailable'; httpStatus: number | null };
 
 const SERVER_REVALIDATE = 300;
 
@@ -123,14 +134,22 @@ async function fetchServerJson<T>(
   return fetchInternalJson(url, fallback, init);
 }
 
-export async function fetchProductDetailServer(slug: string): Promise<ProductDetail | null> {
-  const base = getApiV1BaseUrl();
-  return fetchServerJson<ProductDetail | null>(
-    `${base}/products/products/${encodeURIComponent(slug)}/`,
-    null,
-    { cache: 'no-store' }
-  );
-}
+/** Дедуп layout generateMetadata + page в одном SSR-запросе. */
+export const fetchProductDetailServer = cache(
+  async (slug: string): Promise<ProductDetailServerFetch> => {
+    const base = getApiV1BaseUrl();
+    const url = `${base}/products/products/${encodeURIComponent(slug)}/`;
+    try {
+      const res = await fetch(url, buildInternalDjangoFetchInit({ cache: 'no-store' }));
+      if (res.status === 404) return { state: 'not_found' };
+      if (!res.ok) return { state: 'unavailable', httpStatus: res.status };
+      const product = (await res.json()) as ProductDetail;
+      return { state: 'found', product };
+    } catch {
+      return { state: 'unavailable', httpStatus: null };
+    }
+  }
+);
 
 export async function fetchCategoriesServer(
   params: CategoryListParams = {}

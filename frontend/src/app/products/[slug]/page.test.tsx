@@ -5,7 +5,7 @@ import { UiModeProvider } from '@/lib/providers/UiModeProvider';
 import type { ProductDetail } from '@/types';
 import ProductPage from './page';
 
-const { product } = vi.hoisted(() => {
+const { product, notFoundMock } = vi.hoisted(() => {
   const product = {
     id: '1',
     title: 'Тестовый товар',
@@ -35,11 +35,21 @@ const { product } = vi.hoisted(() => {
     created_at: '',
     updated_at: '',
   } as ProductDetail;
-  return { product };
+  return { product, notFoundMock: vi.fn() };
 });
 
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    notFoundMock();
+    throw new Error('NEXT_NOT_FOUND');
+  },
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  usePathname: () => '/products/test',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 vi.mock('@/lib/api/services/products.service', () => ({
-  fetchProductDetailServer: vi.fn(async () => product),
+  fetchProductDetailServer: vi.fn(async () => ({ state: 'found' as const, product })),
 }));
 
 vi.mock('@/lib/api/services/stores.service', () => ({
@@ -56,6 +66,9 @@ vi.mock('@/lib/hooks/useProducts', () => ({
     data: product,
     isLoading: false,
     isError: false,
+    error: null,
+    refetch: vi.fn(),
+    isFetching: false,
   }),
 }));
 
@@ -74,5 +87,30 @@ describe('ProductPage', () => {
     renderWithClient(page);
 
     expect(screen.getByText('Тестовый товар')).toBeInTheDocument();
+  });
+
+  it('does not hard-404 when SSR product fetch is temporarily unavailable', async () => {
+    const { fetchProductDetailServer } = await import('@/lib/api/services/products.service');
+    vi.mocked(fetchProductDetailServer).mockResolvedValueOnce({
+      state: 'unavailable',
+      httpStatus: 429,
+    });
+
+    const page = await ProductPage({ params: Promise.resolve({ slug: 'test' }) });
+    renderWithClient(page);
+
+    expect(notFoundMock).not.toHaveBeenCalled();
+    // Клиентский хук всё ещё отдаёт товар — страница не уходит в not-found.
+    expect(screen.getByText('Тестовый товар')).toBeInTheDocument();
+  });
+
+  it('hard-404s when API reports the product is missing', async () => {
+    const { fetchProductDetailServer } = await import('@/lib/api/services/products.service');
+    vi.mocked(fetchProductDetailServer).mockResolvedValueOnce({ state: 'not_found' });
+
+    await expect(ProductPage({ params: Promise.resolve({ slug: 'missing' }) })).rejects.toThrow(
+      'NEXT_NOT_FOUND'
+    );
+    expect(notFoundMock).toHaveBeenCalled();
   });
 });

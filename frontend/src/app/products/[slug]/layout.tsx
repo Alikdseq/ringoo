@@ -12,16 +12,17 @@ type LayoutProps = {
 
 export async function generateMetadata({ params }: LayoutProps): Promise<Metadata> {
   const { slug } = await params;
-  const product = await fetchProductDetailServer(slug);
+  const result = await fetchProductDetailServer(slug);
 
-  if (!product) {
+  if (result.state !== 'found') {
     return buildPageMetadata({
-      title: 'Товар не найден',
+      title: result.state === 'not_found' ? 'Товар не найден' : 'Загрузка товара',
       path: `/products/${slug}`,
       noIndex: true,
     });
   }
 
+  const product = result.product;
   const price = product.price ? Math.round(Number(product.price)) : null;
   const title =
     product.meta_title?.trim() ||

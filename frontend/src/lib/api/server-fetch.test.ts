@@ -14,6 +14,7 @@ describe('server-fetch internal Django headers', () => {
     const init = buildInternalDjangoFetchInit({ next: { revalidate: 60 } });
     const headers = new Headers(init.headers);
     expect(headers.get('X-Forwarded-Proto')).toBe('https');
+    expect(headers.get('Host')).toBe('web');
     expect(headers.get('Accept')).toBe('application/json');
   });
 

@@ -28,6 +28,7 @@ import { mergeColorGroups } from '@/lib/product-colors';
 import { ProductColorPicker } from '@/components/features/products/ProductColorPicker';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { CatalogBackButton } from '@/components/catalog/CatalogBackButton';
+import { getApiErrorStatus, getFriendlyErrorMessage } from '@/lib/errors';
 
 const ProductMediaArea = dynamic(
   () =>
@@ -53,7 +54,8 @@ const StoresMap = dynamic(
 
 interface ProductPageClientProps {
   slug: string;
-  initialProduct: ProductDetail;
+  /** Может отсутствовать при SSR-промахе — тогда данные грузятся на клиенте. */
+  initialProduct?: ProductDetail;
 }
 
 function ProductContent({ product }: { product: ProductDetail }): ReactElement {
@@ -373,8 +375,11 @@ export function ProductPageClient({ slug, initialProduct }: ProductPageClientPro
     data: product,
     isLoading,
     isError,
+    error,
+    refetch,
+    isFetching,
   } = useProduct(slug, {
-    initialData: initialProduct,
+    ...(initialProduct ? { initialData: initialProduct } : {}),
   });
 
   useEffect(() => {
@@ -389,14 +394,35 @@ export function ProductPageClient({ slug, initialProduct }: ProductPageClientPro
     );
   }
 
-  if (isError || !product) {
+  const errorStatus = getApiErrorStatus(error);
+
+  // Реальный 404 с клиента — товар отсутствует.
+  if ((isError && errorStatus === 404) || (!isLoading && !isError && !product)) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center px-4 text-center">
         <h1 className="mb-2 text-xl font-semibold text-foreground">Товар не найден</h1>
         <p className="mb-4 text-sm text-foreground-muted">
-          Возможно, этот товар был удалён или временно недоступен.
+          Возможно, этот товар был удалён или ссылка устарела.
         </p>
         <Link href="/catalog" className="text-sm text-info hover:underline">
+          Вернуться в каталог
+        </Link>
+      </div>
+    );
+  }
+
+  // 429 / 5xx / сеть — не маскируем под 404.
+  if (isError || !product) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center px-4 text-center">
+        <h1 className="mb-2 text-xl font-semibold text-foreground">Не удалось загрузить товар</h1>
+        <p className="mb-4 max-w-md text-sm text-foreground-muted">
+          {getFriendlyErrorMessage(error)}
+        </p>
+        <Button type="button" onClick={() => refetch()} disabled={isFetching}>
+          {isFetching ? 'Загрузка…' : 'Повторить'}
+        </Button>
+        <Link href="/catalog" className="mt-3 text-sm text-info hover:underline">
           Вернуться в каталог
         </Link>
       </div>

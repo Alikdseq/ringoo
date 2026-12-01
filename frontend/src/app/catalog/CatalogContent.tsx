@@ -525,9 +525,22 @@ function CatalogInner({
     router.replace('/catalog', { scroll: false });
   }, [router]);
 
-  const scrollToMissingProduct = useCallback(() => {
-    const el = document.getElementById('missing-product-request');
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const [missingFormOpen, setMissingFormOpen] = useState(false);
+
+  const toggleMissingProductForm = useCallback(() => {
+    setMissingFormOpen(open => {
+      const next = !open;
+      if (next) {
+        // Открыли — прокрутить к якорю под кнопкой (форма выше сетки, высота списка не сдвигает).
+        requestAnimationFrame(() => {
+          document.getElementById('missing-product-request')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        });
+      }
+      return next;
+    });
   }, []);
 
   const activeFilters = useMemo(() => {
@@ -757,12 +770,22 @@ function CatalogInner({
               type="button"
               variant="outline"
               className="shrink-0 border-emerald-600 text-emerald-800 hover:bg-emerald-50"
-              onClick={scrollToMissingProduct}
+              aria-expanded={missingFormOpen}
+              aria-controls={missingFormOpen ? 'missing-product-request' : undefined}
+              onClick={toggleMissingProductForm}
             >
               <PackageSearch className="h-4 w-4" />
               Не нашёл товар
             </Button>
           </div>
+          {missingFormOpen ? (
+            <div
+              id="missing-product-request"
+              className="mt-4 scroll-mt-24 space-y-4 rounded-xl border border-border bg-white p-4 shadow-sm sm:p-5"
+            >
+              <MissingProductForm />
+            </div>
+          ) : null}
         </header>
 
         <div className="mb-6 w-full min-w-0 space-y-3">
@@ -812,14 +835,6 @@ function CatalogInner({
             </button>
           </div>
         )}
-
-        {/* Выше сетки товаров: подгрузка страниц не сдвигает форму из видимой области. */}
-        <div
-          id="missing-product-request"
-          className="mb-8 scroll-mt-24 space-y-4 rounded-xl border border-border bg-white p-4 shadow-sm sm:p-5"
-        >
-          <MissingProductForm />
-        </div>
 
         <div className="flex gap-4 lg:gap-6">
           <aside className="hidden w-[220px] shrink-0 xl:w-[240px] lg:block">
