@@ -3,6 +3,7 @@
 from rest_framework import serializers, status
 from rest_framework.generics import CreateAPIView, ListAPIView, UpdateAPIView
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.stores.models import Store, StoreImage
@@ -106,8 +107,15 @@ class StoreImageAdminSerializer(serializers.ModelSerializer):
 
 
 class StoreImageAdminListCreateView(CreateAPIView, ListAPIView):
+    """
+    GET — все фото выбранного магазина (без пагинации: админка ждёт массив).
+    POST — multipart upload поля `image` (+ опционально alt_text/sort_order/is_active).
+    """
+
     permission_classes = admin_permissions(RINGOO_GROUP_STORES)
     serializer_class = StoreImageAdminSerializer
+    parser_classes = [MultiPartParser, FormParser]
+    pagination_class = None
 
     def get_queryset(self):
         store_id = self.kwargs.get("pk")

@@ -67,8 +67,11 @@ export interface AdminStoreImage {
 }
 
 export async function getAdminStoreImages(storeId: string): Promise<AdminStoreImage[]> {
-  const { data } = await apiClient.get<AdminStoreImage[]>(`/admin/stores/${storeId}/images/`);
-  return data;
+  const { data } = await apiClient.get<AdminStoreImage[] | PaginatedResponse<AdminStoreImage>>(
+    `/admin/stores/${storeId}/images/`
+  );
+  // Backend отдаёт массив; на случай пагинации/прокси — не ломаем UI.
+  return Array.isArray(data) ? data : (data?.results ?? []);
 }
 
 export async function uploadAdminStoreImage(
@@ -85,11 +88,10 @@ export async function uploadAdminStoreImage(
   if (typeof payload.is_active === 'boolean') {
     formData.append('is_active', String(payload.is_active));
   }
-  const { data } = await apiClient.post<AdminStoreImage>(
-    `/admin/stores/${storeId}/images/`,
-    formData,
-    { headers: { 'Content-Type': 'multipart/form-data' } }
-  );
+  // Сбрасываем instance default application/json; boundary выставит runtime для FormData.
+  const { data } = await apiClient.post<AdminStoreImage>(`/admin/stores/${storeId}/images/`, formData, {
+    headers: { 'Content-Type': false },
+  });
   return data;
 }
 
