@@ -1,14 +1,15 @@
-"""Блок 8.2: менеджер оценки только из магазина заказа."""
+"""Оценка заказа: любой активный менеджер компании (не только магазин заказа)."""
 
 from __future__ import annotations
 
+import uuid
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.orders.models import Order
+from apps.orders.models import ManagerRating, Order
 from apps.stores.models import Manager, Store
 
 User = get_user_model()
@@ -50,6 +51,13 @@ class OrderRateManagerStoreTests(TestCase):
             is_active=True,
             order=0,
         )
+        self.inactive = Manager.objects.create(
+            name="Inactive",
+            slug="manager-inactive-rate",
+            store=self.store_b,
+            is_active=False,
+            order=9,
+        )
         self.order = Order.objects.create(
             user=self.user,
             order_number="ORD-TEST-RATE01",
@@ -66,7 +74,7 @@ class OrderRateManagerStoreTests(TestCase):
         )
         self.client.force_authenticate(self.user)
 
-    def test_rejects_manager_from_other_store(self):
+    def test_accepts_manager_from_other_store(self):
         resp = self.client.post(
             "/api/v1/orders/rate/",
             {
@@ -77,7 +85,10 @@ class OrderRateManagerStoreTests(TestCase):
             },
             format="json",
         )
-        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(str(resp.data["manager"]), str(self.manager_b.id))
+        rating = ManagerRating.objects.get(order=self.order)
+        self.assertEqual(rating.manager_id, self.manager_b.id)
 
     def test_accepts_manager_from_same_store(self):
         resp = self.client.post(
@@ -92,6 +103,30 @@ class OrderRateManagerStoreTests(TestCase):
         )
         self.assertEqual(resp.status_code, 201, resp.content)
         self.assertEqual(str(resp.data["manager"]), str(self.manager_a2.id))
+
+    def test_rejects_inactive_manager(self):
+        resp = self.client.post(
+            "/api/v1/orders/rate/",
+            {
+                "order_id": str(self.order.id),
+                "manager_id": str(self.inactive.id),
+                "rating": 5,
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 400)
+
+    def test_rejects_non_manager_uuid(self):
+        resp = self.client.post(
+            "/api/v1/orders/rate/",
+            {
+                "order_id": str(self.order.id),
+                "manager_id": str(uuid.uuid4()),
+                "rating": 5,
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 400)
 
     def test_optional_manager_when_not_provided(self):
         """Менеджер необязателен: без manager_id отзыв сохраняется без привязки."""

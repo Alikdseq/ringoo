@@ -776,30 +776,24 @@ class OrderRateView(APIView):
                     {"detail": "Оценка по этому заказу уже отправлена."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            # Менеджер необязателен (онлайн-заказ / нет сотрудников магазина).
+            # Менеджер необязателен. Если указан — любой активный Manager компании
+            # (не обязан совпадать с магазином заказа: товар мог быть из другого склада).
             manager_id = data.get("manager_id")
             manager = None
             if manager_id:
-                if not order.store_id:
-                    return Response(
-                        {
-                            "detail": (
-                                "У заказа нет магазина — нельзя привязать менеджера."
-                            )
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                store_managers = list(
-                    Manager.objects.filter(
-                        store_id=order.store_id, is_active=True
-                    ).order_by("order", "name")
-                )
-                manager = next(
-                    (m for m in store_managers if str(m.pk) == str(manager_id)), None
+                manager = (
+                    Manager.objects.filter(pk=manager_id, is_active=True)
+                    .select_related("store")
+                    .first()
                 )
                 if manager is None:
                     return Response(
-                        {"detail": "Менеджер не связан с магазином этого заказа."},
+                        {
+                            "detail": (
+                                "Укажите существующего активного менеджера "
+                                "или оставьте поле пустым."
+                            )
+                        },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 

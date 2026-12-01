@@ -110,7 +110,7 @@ class OrderRateCompletedOnlyTests(TestCase):
         )
         self.assertEqual(resp.status_code, 404)
 
-    def test_rejects_manager_other_store(self):
+    def test_accepts_manager_other_store(self):
         order = self._order()
         self.client.force_authenticate(self.user)
         resp = self.client.post(
@@ -122,7 +122,8 @@ class OrderRateCompletedOnlyTests(TestCase):
             },
             format="json",
         )
-        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(ManagerRating.objects.get(order=order).manager_id, self.other_manager.id)
 
     def test_accepts_fulfilled_and_rejects_duplicate(self):
         order = self._order()

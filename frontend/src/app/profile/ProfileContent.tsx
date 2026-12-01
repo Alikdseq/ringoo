@@ -143,9 +143,7 @@ export function ProfileContent() {
   const lastOrder: Order | undefined = orders[0];
   const isFulfilledOrder = (o: Order) =>
     o.status === 'closed' && o.closure_result === 'completed';
-  const ordersToRate = orders.filter(
-    o => isFulfilledOrder(o) && !o.has_rating && Boolean(o.store)
-  );
+  const ordersToRate = orders.filter(o => isFulfilledOrder(o) && !o.has_rating);
   const ordersAlreadyRated = orders.filter(o => isFulfilledOrder(o) && o.has_rating);
 
   const defaultAddress = useMemo(() => {

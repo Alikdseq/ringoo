@@ -29,10 +29,17 @@ function isFulfilledOrder(order: Order): boolean {
 }
 
 function isRateableOrder(order: Order): boolean {
-  if (!order.store) return false;
   if (!isFulfilledOrder(order)) return false;
   if (order.has_rating) return false;
   return true;
+}
+
+function managerOptionLabel(m: {
+  name: string;
+  store?: { name?: string; city?: string } | null;
+}): string {
+  const storePart = [m.store?.name, m.store?.city].filter(Boolean).join(', ');
+  return storePart ? `${m.name} — ${storePart}` : m.name;
 }
 
 function OrderRateContent() {
@@ -94,17 +101,20 @@ function OrderRateContent() {
     [rateableOrders, selectedOrderId]
   );
 
-  const storeManagers = useMemo(() => {
-    if (!selectedOrder?.store) return [];
-    const storeId = String(selectedOrder.store);
-    return managers.filter(m => String(m.store.id) === storeId);
-  }, [managers, selectedOrder?.store]);
+  /** Все активные менеджеры компании (API уже отдаёт только is_active). */
+  const selectableManagers = useMemo(() => {
+    return [...managers].sort((a, b) => {
+      const byName = a.name.localeCompare(b.name, 'ru');
+      if (byName !== 0) return byName;
+      return (a.store?.name ?? '').localeCompare(b.store?.name ?? '', 'ru');
+    });
+  }, [managers]);
 
   useEffect(() => {
-    if (managerId && !storeManagers.some(m => m.id === managerId)) {
+    if (managerId && !selectableManagers.some(m => m.id === managerId)) {
       setManagerId('');
     }
-  }, [storeManagers, managerId]);
+  }, [selectableManagers, managerId]);
 
   const mutation = useMutation({
     mutationFn: submitOrderRating,
@@ -186,8 +196,8 @@ function OrderRateContent() {
 
       <h1 className="mb-2 text-2xl font-semibold text-foreground">Оцените заказ</h1>
       <p className="mb-6 text-sm text-foreground-muted">
-        Доступны только ваши завершённые заказы без оценки. Менеджера можно указать, если он
-        обслуживал заказ; для онлайн-заказа поле можно оставить пустым.
+        Доступны только ваши завершённые заказы без оценки. Можно выбрать любого менеджера,
+        который вас обслуживал — даже если заказ оформлен в другом магазине. Поле необязательно.
       </p>
 
       <form onSubmit={handleSubmit}>
@@ -238,22 +248,23 @@ function OrderRateContent() {
           {!noOrders && selectedOrder ? (
             <div>
               <label htmlFor="rate-manager" className="mb-1 block text-sm text-foreground-muted">
-                Менеджер магазина (необязательно)
+                Менеджер, который вас обслуживал
               </label>
               {managersLoading ? (
                 <p className="text-sm text-foreground-muted">Загрузка списка менеджеров…</p>
               ) : managersError ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                   <p className="mb-2">
-                    Не удалось загрузить список менеджеров. Можно отправить отзыв без менеджера.
+                    Не удалось загрузить список менеджеров. Можно отправить отзыв без менеджера или
+                    повторить загрузку.
                   </p>
                   <Button variant="outline" size="sm" onClick={() => refetchManagers()}>
                     Повторить
                   </Button>
                 </div>
-              ) : storeManagers.length === 0 ? (
+              ) : selectableManagers.length === 0 ? (
                 <p className="text-sm text-foreground-muted">
-                  Для этого заказа нет доступных менеджеров — отзыв будет сохранён без привязки к
+                  Сейчас нет активных менеджеров для выбора. Отзыв можно отправить без привязки к
                   менеджеру.
                 </p>
               ) : (
@@ -261,12 +272,12 @@ function OrderRateContent() {
                   id="rate-manager"
                   value={managerId}
                   onChange={e => setManagerId(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-white px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:bg-zinc-900"
+                  className="w-full min-h-11 rounded-lg border border-border bg-white px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:bg-zinc-900"
                 >
                   <option value="">Без менеджера</option>
-                  {storeManagers.map(m => (
+                  {selectableManagers.map(m => (
                     <option key={m.id} value={m.id}>
-                      {m.name}
+                      {managerOptionLabel(m)}
                     </option>
                   ))}
                 </select>
