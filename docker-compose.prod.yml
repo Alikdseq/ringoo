@@ -124,6 +124,8 @@ services:
       <<: *backend-prod-env
       RINGOO_GIT_SHA: ${RINGOO_GIT_SHA:-unknown}
       RINGOO_RELEASE: ${RINGOO_RELEASE:-}
+      # Совпадает с volume ./frontend/public:/ringoo_catalog_public:ro
+      RINGOO_PUBLIC_CATALOG_ROOT: /ringoo_catalog_public
     # Не публиковать 8000 наружу: reverse proxy → 127.0.0.1 или Docker DNS.
     # Для host-proxy: BACKEND_PUBLISH=127.0.0.1:8000:8000
     ports: !override

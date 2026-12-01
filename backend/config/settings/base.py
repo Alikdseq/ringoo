@@ -284,8 +284,10 @@ BACKUP_SCHEDULED_ENABLED = os.getenv("BACKUP_SCHEDULED_ENABLED", "").strip().low
 # Абсолютные URL в API для браузера (не docker-host web:8000)
 PUBLIC_API_ORIGIN = os.getenv("PUBLIC_API_ORIGIN", "http://localhost:8000").rstrip("/")
 
-# Корень `frontend/public` для команды import_public_catalog (Samsung / Iphone).
-RINGOO_PUBLIC_CATALOG_ROOT = Path(os.getenv("RINGOO_PUBLIC_CATALOG_ROOT", str(BASE_DIR.parent / "frontend" / "public")))
+# Корень frontend/public (каталог, бренды, otzivi/magazins). В Docker: /ringoo_catalog_public.
+RINGOO_PUBLIC_CATALOG_ROOT = Path(
+    os.getenv("RINGOO_PUBLIC_CATALOG_ROOT", str(BASE_DIR.parent / "frontend" / "public"))
+)
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
