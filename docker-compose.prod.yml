@@ -109,6 +109,7 @@ services:
       --bind 0.0.0.0:8000
       --workers ${GUNICORN_WORKERS:-3}
       --timeout 120
+      --no-control-socket
     volumes: !override
       - static_volume:/app/staticfiles
       - media_volume:/app/media
