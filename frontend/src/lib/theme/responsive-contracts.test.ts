@@ -21,9 +21,10 @@ describe('responsive layout contracts (B8-019)', () => {
     expect(HEADER_PILL_INNER_CLASS).toContain('min-w-0');
   });
 
-  it('header logo and catalog shrink below 380px to keep menu in viewport', () => {
+  it('header logo shrinks below 380px; catalog label stays visible on mobile', () => {
     expect(HEADER_LOGO_BOX_CLASS).toMatch(/max-\[379px\]/);
-    expect(HEADER_CATALOG_BUTTON_CLASS).toContain('max-[379px]:[&>span]:sr-only');
+    expect(HEADER_CATALOG_BUTTON_CLASS).not.toContain('sr-only');
+    expect(HEADER_CATALOG_BUTTON_CLASS).toMatch(/text-xs|text-sm/);
     expect(HEADER_ACTIONS_CLUSTER_CLASS).toContain('shrink-0');
   });
 

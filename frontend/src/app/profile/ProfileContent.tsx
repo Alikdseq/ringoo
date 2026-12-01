@@ -18,12 +18,12 @@ import {
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getOrders, getRatingsSummary } from '@/lib/api/services/orders.service';
-import { deleteAccount, updateMarketingOptIn } from '@/lib/api/services/auth.service';
+import { deleteAccount } from '@/lib/api/services/auth.service';
 import { getAddresses } from '@/lib/api/services/addresses.service';
 import { getWishlist } from '@/lib/api/services/wishlist.service';
 import { addToCart } from '@/lib/api/services/cart.service';
 import { copyToClipboard } from '@/lib/clipboard';
-import { useAuth, AUTH_ME_QUERY_KEY, AUTH_STAFF_ACCESS_QUERY_KEY } from '@/lib/hooks/useAuth';
+import { useAuth, AUTH_STAFF_ACCESS_QUERY_KEY } from '@/lib/hooks/useAuth';
 import { fetchStaffAccess } from '@/lib/api/services/auth.service';
 import { getFriendlyErrorMessage } from '@/lib/errors';
 import { Button } from '@/components/ui/Button';
@@ -82,17 +82,6 @@ export function ProfileContent() {
   const [privacyError, setPrivacyError] = useState('');
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [wishlistMsg, setWishlistMsg] = useState('');
-
-  const marketingMutation = useMutation({
-    mutationFn: updateMarketingOptIn,
-    onSuccess: next => {
-      queryClient.setQueryData(AUTH_ME_QUERY_KEY, next);
-      setPrivacyError('');
-    },
-    onError: () => {
-      setPrivacyError('Не удалось сохранить настройки рассылки.');
-    },
-  });
 
   const deleteMutation = useMutation({
     mutationFn: deleteAccount,
@@ -222,7 +211,7 @@ export function ProfileContent() {
     {
       href: '#notifications',
       label: 'Уведомления',
-      desc: 'Email и рассылка',
+      desc: 'SMS и Telegram — скоро',
       icon: Bell,
     },
   ];
@@ -428,12 +417,9 @@ export function ProfileContent() {
                       : 'оценок'}
                 </p>
               </div>
-              <Link
-                href="/about#managers"
-                className="text-sm font-medium text-primary hover:underline"
-              >
-                Подробнее на странице «О нас»
-              </Link>
+              <p className="text-sm text-foreground-muted">
+                Оставить отзыв можно только после завершения заказа
+              </p>
             </div>
           )}
           {(ordersToRate.length > 0 || ordersAlreadyRated.length > 0) && (
@@ -601,31 +587,16 @@ export function ProfileContent() {
           )}
         </section>
 
-        {/* Блок 7: Уведомления */}
+        {/* Блок 7: Уведомления — каналы без email-рассылки */}
         <Card id="notifications" className="mt-8 rounded-2xl border border-border p-5 shadow-sm">
           <h2 className="mb-2 text-lg font-semibold text-foreground">
             Уведомления о статусе заказа
           </h2>
           <p className="mb-4 text-sm text-foreground-muted">
-            Мы будем присылать обновления в рамках выбранных каналов. SMS и Telegram подключим
-            отдельно.
+            Дополнительные каналы уведомлений появятся позже. Системные письма (заказы, пароль)
+            продолжают работать отдельно.
           </p>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-border bg-white p-3">
-              <input
-                type="checkbox"
-                className="mt-1 h-4 w-4 shrink-0 rounded border-border"
-                checked={Boolean(user.marketing_opt_in)}
-                disabled={marketingMutation.isPending}
-                onChange={e => marketingMutation.mutate(e.target.checked)}
-              />
-              <span className="text-sm text-foreground">
-                <span className="font-medium">Email / рассылка</span>
-                <span className="mt-0.5 block text-xs text-foreground-muted">
-                  Акции и полезные материалы (согласие можно отозвать)
-                </span>
-              </span>
-            </label>
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="rounded-xl border border-border bg-zinc-50 p-3 opacity-70">
               <p className="text-sm font-medium text-foreground">SMS</p>
               <p className="mt-1 text-xs text-foreground-muted">Скоро</p>

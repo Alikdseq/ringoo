@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Download, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { Plus, RefreshCw, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import {
   getAdminProducts,
@@ -10,7 +10,6 @@ import {
   type AdminProductListParams,
   bulkSetActive,
   bulkUpdatePrices,
-  exportProductsCsv,
 } from '@/lib/api/services/adminProducts.service';
 import { getAdminCategories, type AdminCategory } from '@/lib/api/services/adminCatalog.service';
 import { Card } from '@/components/ui/Card';
@@ -67,22 +66,6 @@ export default function AdminProductsPage() {
       setPriceValue('0');
     },
   });
-
-  const handleExport = async () => {
-    try {
-      const blob = await exportProductsCsv(params);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'products.csv';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch {
-      // можно добавить toast при наличии общей системы уведомлений
-    }
-  };
 
   const products: AdminProductListItem[] = data?.results ?? [];
   const total = data?.count ?? 0;
@@ -158,16 +141,6 @@ export default function AdminProductsPage() {
           <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
             <RefreshCw className="mr-2 h-4 w-4" />
             Обновить
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleExport}
-            disabled={products.length === 0}
-          >
-            <Download className="mr-2 h-4 w-4" />
-            Экспорт CSV
           </Button>
           <Link href="/admin/products/new">
             <Button type="button" size="sm">

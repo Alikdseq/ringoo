@@ -28,7 +28,11 @@ class OrderAdminPagination(PageNumberPagination):
 
 def _admin_orders_queryset(request):
     """Общие фильтры списка/экспорта заказов для admin_api."""
-    qs = Order.objects.prefetch_related("items", "manager_rating", "payments").order_by("-created_at")
+    qs = (
+        Order.objects.filter(admin_deleted_at__isnull=True)
+        .prefetch_related("items", "manager_rating", "payments")
+        .order_by("-created_at")
+    )
 
     status_filter = (request.GET.get("status") or "").strip()
     if status_filter:
@@ -143,12 +147,15 @@ class OrderAdminUpdateView(RetrieveUpdateAPIView):
     """
     GET /api/v1/admin/orders/{id}/ — детали заказа.
     PATCH /api/v1/admin/orders/{id}/ — смена статуса.
+    DELETE /api/v1/admin/orders/{id}/ — soft-delete (скрытие без каскада платежей).
     SEC-003: переход в cancelled идёт через cancel_order_and_release_stock.
     """
 
     permission_classes = admin_permissions(RINGOO_GROUP_ORDERS)
-    queryset = Order.objects.prefetch_related("items", "payments", "manager_rating")
-    http_method_names = ["get", "patch", "head", "options"]
+    queryset = Order.objects.filter(admin_deleted_at__isnull=True).prefetch_related(
+        "items", "payments", "manager_rating"
+    )
+    http_method_names = ["get", "patch", "delete", "head", "options"]
     lookup_url_kwarg = "pk"
     lookup_field = "pk"
 
@@ -156,6 +163,49 @@ class OrderAdminUpdateView(RetrieveUpdateAPIView):
         if self.request.method == "GET":
             return OrderSerializer
         return OrderAdminUpdateSerializer
+
+    def delete(self, request, *args, **kwargs):
+        """
+        Безопасное скрытие заказа из админки.
+        Не удаляет Payment/Refund/ReturnRequest. Для активного неоплаченного —
+        сначала отмена со снятием резерва; для оплаченного активного — отказ.
+        """
+        from django.utils import timezone
+
+        from apps.orders.services import OrderCancelError, cancel_order_and_release_stock
+
+        instance = self.get_object()
+        if instance.admin_deleted_at:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+
+        # Активный (не closed) — сначала отмена со снятием резерва; оплаченный активный → отказ.
+        if instance.status != Order.STATUS_CLOSED and not instance.is_cancelled():
+            try:
+                instance = cancel_order_and_release_stock(
+                    instance,
+                    reason="admin_soft_delete",
+                    allow_paid=False,
+                )
+            except OrderCancelError as exc:
+                return Response(
+                    {
+                        "detail": getattr(exc, "message", str(exc)),
+                        "code": getattr(exc, "code", "order_delete_forbidden"),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        instance.admin_deleted_at = timezone.now()
+        instance.save(update_fields=["admin_deleted_at", "updated_at"])
+        log_admin_action(
+            request,
+            action="order_soft_delete",
+            model_name="orders.Order",
+            object_id=str(instance.pk),
+            object_repr=instance.order_number,
+            changes={"admin_deleted_at": {"old": None, "new": str(instance.admin_deleted_at)}},
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def patch(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", True)

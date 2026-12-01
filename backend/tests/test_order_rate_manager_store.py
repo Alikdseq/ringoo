@@ -93,7 +93,8 @@ class OrderRateManagerStoreTests(TestCase):
         self.assertEqual(resp.status_code, 201, resp.content)
         self.assertEqual(str(resp.data["manager"]), str(self.manager_a2.id))
 
-    def test_auto_manager_when_single(self):
+    def test_optional_manager_when_not_provided(self):
+        """Менеджер необязателен: без manager_id отзыв сохраняется без привязки."""
         self.manager_a2.is_active = False
         self.manager_a2.save(update_fields=["is_active"])
         resp = self.client.post(
@@ -106,4 +107,4 @@ class OrderRateManagerStoreTests(TestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, 201, resp.content)
-        self.assertEqual(str(resp.data["manager"]), str(self.manager_a.id))
+        self.assertIsNone(resp.data.get("manager"))

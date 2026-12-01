@@ -120,12 +120,9 @@ export async function updateOrderStatus(id: string, status: string): Promise<Ord
   return data;
 }
 
-export async function exportOrdersCsv(params: OrderListParams = {}): Promise<Blob> {
-  const response = await apiClient.get('/admin/orders/export/', {
-    params,
-    responseType: 'blob',
-  });
-  return response.data;
+/** Админ: безопасное скрытие заказа (soft-delete), без каскадного удаления платежей. */
+export async function softDeleteAdminOrder(id: string): Promise<void> {
+  await apiClient.delete(`/admin/orders/${id}/`);
 }
 
 /**
@@ -147,12 +144,12 @@ export async function getRatingsSummary(): Promise<RatingsSummary> {
   return data;
 }
 
-/** Пayload для отправки оценки: обязательно manager_id (конкретный менеджер). */
+/** Payload оценки заказа: manager_id необязателен (отзыв без менеджера). */
 export interface SubmitRatingPayload {
   order_id?: string;
   order_number?: string;
   phone?: string;
-  manager_id: string;
+  manager_id?: string | null;
   rating: number;
   comment?: string;
 }

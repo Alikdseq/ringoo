@@ -143,6 +143,32 @@ class OrderRateCompletedOnlyTests(TestCase):
         self.assertEqual(dup.status_code, 400)
         self.assertEqual(ManagerRating.objects.filter(order=order).count(), 1)
 
+    def test_accepts_rating_without_manager(self):
+        order = self._order(order_number="ORD-NO-MGR")
+        self.client.force_authenticate(self.user)
+        resp = self.client.post(
+            "/api/v1/orders/rate/",
+            {"order_id": str(order.id), "rating": 5, "comment": "Онлайн заказ"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        rating = ManagerRating.objects.get(order=order)
+        self.assertIsNone(rating.manager_id)
+
+    def test_accepts_when_store_has_no_managers(self):
+        empty_store = Store.objects.create(
+            name="Empty", slug="store-empty-mgr", city="C", address="A", is_active=True
+        )
+        order = self._order(order_number="ORD-EMPTY-MGR", store=empty_store)
+        self.client.force_authenticate(self.user)
+        resp = self.client.post(
+            "/api/v1/orders/rate/",
+            {"order_id": str(order.id), "rating": 4},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertIsNone(ManagerRating.objects.get(order=order).manager_id)
+
     def test_manager_list_average_null_without_ratings(self):
         resp = self.client.get("/api/v1/stores/managers/")
         self.assertEqual(resp.status_code, 200)

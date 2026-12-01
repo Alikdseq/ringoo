@@ -776,35 +776,24 @@ class OrderRateView(APIView):
                     {"detail": "Оценка по этому заказу уже отправлена."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if not order.store_id:
-                return Response(
-                    {
-                        "detail": (
-                            "У заказа нет магазина — нельзя определить менеджера для оценки."
-                        )
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            store_managers = list(
-                Manager.objects.filter(store_id=order.store_id, is_active=True).order_by(
-                    "order", "name"
-                )
-            )
-            if not store_managers:
-                return Response(
-                    {
-                        "detail": (
-                            "Для магазина этого заказа нет активных менеджеров. "
-                            "Оценка недоступна."
-                        )
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
+            # Менеджер необязателен (онлайн-заказ / нет сотрудников магазина).
             manager_id = data.get("manager_id")
             manager = None
             if manager_id:
+                if not order.store_id:
+                    return Response(
+                        {
+                            "detail": (
+                                "У заказа нет магазина — нельзя привязать менеджера."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                store_managers = list(
+                    Manager.objects.filter(
+                        store_id=order.store_id, is_active=True
+                    ).order_by("order", "name")
+                )
                 manager = next(
                     (m for m in store_managers if str(m.pk) == str(manager_id)), None
                 )
@@ -813,13 +802,6 @@ class OrderRateView(APIView):
                         {"detail": "Менеджер не связан с магазином этого заказа."},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-            elif len(store_managers) == 1:
-                manager = store_managers[0]
-            else:
-                return Response(
-                    {"detail": "Укажите менеджера магазина этого заказа (manager_id)."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
             try:
                 manager_rating = ManagerRating.objects.create(
@@ -839,7 +821,7 @@ class OrderRateView(APIView):
             "MANAGER_RATING_NOTIFY_EMAIL",
             None,
         )
-        if to_email:
+        if to_email and manager is not None:
             from integrations.email_service import send_manager_rating
 
             send_manager_rating(

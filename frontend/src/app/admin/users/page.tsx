@@ -10,6 +10,7 @@ import {
   type AdminUserListItem,
   type AdminUserListParams,
 } from '@/lib/api/services/adminUsers.service';
+import { getFriendlyErrorMessage } from '@/lib/errors';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
@@ -32,6 +33,13 @@ export default function AdminUsersPage() {
   const toggleActiveMutation = useMutation({
     mutationFn: (user: AdminUserListItem) =>
       updateAdminUser(user.id, { is_active: !user.is_active }),
+    onSuccess: () => {
+      void refetch();
+    },
+  });
+
+  const deactivateMutation = useMutation({
+    mutationFn: (user: AdminUserListItem) => updateAdminUser(user.id, { is_active: false }),
     onSuccess: () => {
       void refetch();
     },
@@ -86,6 +94,10 @@ export default function AdminUsersPage() {
           Показано {users.length} из {total} пользователей.
         </div>
       </Card>
+
+      {deactivateMutation.isError ? (
+        <p className="text-sm text-red-600">{getFriendlyErrorMessage(deactivateMutation.error)}</p>
+      ) : null}
 
       <Card className="overflow-hidden">
         {isLoading ? (
@@ -153,14 +165,36 @@ export default function AdminUsersPage() {
                         )}
                       </td>
                       <td className="px-3 py-2 align-middle text-right text-xs">
-                        <button
-                          type="button"
-                          className="text-[var(--color-brand)] hover:underline"
-                          onClick={() => toggleActiveMutation.mutate(user)}
-                          disabled={toggleActiveMutation.isPending}
-                        >
-                          {user.is_active ? 'Заблокировать' : 'Разблокировать'}
-                        </button>
+                        <div className="flex flex-col items-end gap-1">
+                          <button
+                            type="button"
+                            className="text-[var(--color-brand)] hover:underline"
+                            onClick={() => toggleActiveMutation.mutate(user)}
+                            disabled={
+                              toggleActiveMutation.isPending || deactivateMutation.isPending
+                            }
+                          >
+                            {user.is_active ? 'Заблокировать' : 'Разблокировать'}
+                          </button>
+                          {user.is_active ? (
+                            <button
+                              type="button"
+                              className="text-red-600 hover:underline"
+                              disabled={
+                                toggleActiveMutation.isPending || deactivateMutation.isPending
+                              }
+                              onClick={() => {
+                                const ok = window.confirm(
+                                  `Удалить (деактивировать) пользователя ${user.phone}?\n\nЗаказы и финансовая история сохранятся. Физическое удаление не выполняется.`
+                                );
+                                if (!ok) return;
+                                deactivateMutation.mutate(user);
+                              }}
+                            >
+                              Удалить
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );

@@ -99,6 +99,25 @@ class UserAdminUpdateSerializer(serializers.ModelSerializer):
         model = CustomUser
         fields = ("is_active", "is_staff", "groups")
 
+    def validate_is_active(self, value):
+        """Запрет самоблокировки и деактивации суперпользователей."""
+        request = self.context.get("request")
+        actor = getattr(request, "user", None) if request else None
+        instance = getattr(self, "instance", None)
+        if instance is None:
+            return value
+        current = bool(instance.is_active)
+        if value == current:
+            return value
+        if not value:
+            if actor and str(actor.pk) == str(instance.pk):
+                raise serializers.ValidationError("Нельзя деактивировать собственную учётную запись.")
+            if instance.is_superuser:
+                raise serializers.ValidationError(
+                    "Нельзя деактивировать суперпользователя через админ-панель."
+                )
+        return value
+
     def validate_is_staff(self, value):
         """Назначение staff — только суперпользователь."""
         request = self.context.get("request")

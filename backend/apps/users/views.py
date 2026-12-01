@@ -127,14 +127,18 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         else:
             # Не телефон (например, "admin") — передаём как есть; бэкенд ищет по phone=lookup
             attrs = {**attrs, "phone": raw}
+        auth_failed_msg = "Неверный номер телефона или пароль. Проверьте введённые данные"
         try:
             return super().validate(attrs)
         except AuthenticationFailed:
             # В БД телефон мог быть в другом формате — пробуем исходное значение
             if normalized and normalized != username:
                 attrs = {**attrs, "phone": username, "username": username}
-                return super().validate(attrs)
-            raise
+                try:
+                    return super().validate(attrs)
+                except AuthenticationFailed as exc:
+                    raise AuthenticationFailed(auth_failed_msg) from exc
+            raise AuthenticationFailed(auth_failed_msg)
 
 
 @method_decorator(csrf_exempt, name="dispatch")

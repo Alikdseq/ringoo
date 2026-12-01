@@ -88,9 +88,9 @@ export const HEADER_ICONS_ROW_CLASS =
 export const HEADER_LOGO_BOX_CLASS =
   'h-11 w-[min(96px,28vw)] max-w-[28vw] shrink-0 max-[379px]:h-10 max-[379px]:w-[min(84px,24vw)] max-[379px]:max-w-[24vw] sm:h-[3.25rem] sm:w-[7.75rem] sm:max-w-none md:h-14 md:w-[8.25rem] lg:h-[4.25rem] lg:w-[9.25rem]';
 
-/** Кнопка «Каталог»: на ≤379px только иконка (aria-label сохраняет доступность) */
+/** Кнопка «Каталог»: на мобильных надпись всегда видна и крупнее */
 export const HEADER_CATALOG_BUTTON_CLASS =
-  'inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-brand)] font-semibold text-white transition-all duration-200 touch-manipulation hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-brand)] focus-visible:ring-offset-2 focus-visible:ring-offset-white h-9 min-h-9 px-2 text-[10px] leading-none max-[379px]:px-2 max-[379px]:[&>span]:sr-only max-[399px]:[&_svg]:h-3.5 max-[399px]:[&_svg]:w-3.5 sm:h-10 sm:gap-1.5 sm:px-2.5 sm:text-[11px] sm:[&_svg]:h-4 sm:[&_svg]:w-4 md:h-auto md:min-h-0 md:gap-1.5 md:px-4 md:py-2.5 md:text-base md:[&_svg]:h-5 md:[&_svg]:w-5';
+  'inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--color-brand)] font-semibold text-white transition-all duration-200 touch-manipulation hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-brand)] focus-visible:ring-offset-2 focus-visible:ring-offset-white h-10 min-h-10 px-3 text-xs leading-none max-[399px]:[&_svg]:h-4 max-[399px]:[&_svg]:w-4 sm:h-10 sm:gap-1.5 sm:px-3 sm:text-sm sm:[&_svg]:h-4 sm:[&_svg]:w-4 md:h-auto md:min-h-0 md:gap-1.5 md:px-4 md:py-2.5 md:text-base md:[&_svg]:h-5 md:[&_svg]:w-5';
 
 /** Бейдж на иконке (внутри кнопки, без отрицательных отступов) */
 export const HEADER_BADGE_CLASS =

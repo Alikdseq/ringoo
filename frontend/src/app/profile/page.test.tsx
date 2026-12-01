@@ -35,7 +35,9 @@ vi.mock('@/lib/api/services/orders.service', () => ({
       {
         id: 'o1',
         order_number: 'R-1001',
-        status: 'created',
+        status: 'closed',
+        closure_result: 'completed',
+        store: 'store-1',
         total_amount: '1500.00',
         has_rating: false,
       },
@@ -114,7 +116,7 @@ describe('ProfilePage', () => {
     expect(screen.getByRole('link', { name: /Оценить заказ/ })).toBeInTheDocument();
   });
 
-  it('shows addresses link and ratings block', async () => {
+  it('shows addresses link and ratings block without about link', async () => {
     renderWithClient(<ProfilePage />);
 
     await waitFor(() => {
@@ -124,6 +126,12 @@ describe('ProfilePage', () => {
       );
     });
     expect(screen.getByRole('heading', { name: 'Оцените работу менеджеров' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Оставить отзыв можно только после завершения заказа')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /О нас/ })).not.toBeInTheDocument();
+    expect(screen.getByText('SMS')).toBeInTheDocument();
+    expect(screen.getAllByText('Скоро').length).toBeGreaterThanOrEqual(2);
   });
 
   it('logout clears tokens and redirects to home', async () => {

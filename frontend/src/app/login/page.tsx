@@ -24,15 +24,26 @@ function LoginContent() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const isLikelyRuPhone = (value: string): boolean => {
+    const digits = value.replace(/\D/g, '');
+    if (digits.length === 10 && (digits.startsWith('9') || digits.startsWith('8'))) return true;
+    if (digits.length === 11 && (digits.startsWith('7') || digits.startsWith('8'))) return true;
+    return false;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedPhone = phone.trim();
     if (!trimmedPhone) {
-      setError('Введите номер телефона.');
+      setError('Введите номер телефона');
       return;
     }
     if (!password) {
-      setError('Введите пароль.');
+      setError('Введите пароль');
+      return;
+    }
+    if (!isLikelyRuPhone(trimmedPhone)) {
+      setError('Проверьте правильность номера телефона');
       return;
     }
     setError('');
@@ -50,25 +61,21 @@ function LoginContent() {
         ?.response;
       const data = res?.data;
       const status = res?.status;
-      let msg = 'Неверный телефон или пароль.';
+      let msg = 'Неверный номер телефона или пароль. Проверьте введённые данные';
       if (status === 429) {
-        const d =
-          data &&
-          typeof data === 'object' &&
-          typeof (data as { detail?: string }).detail === 'string'
-            ? (data as { detail: string }).detail
-            : '';
         msg =
-          d ||
-          'Слишком много попыток входа. Подождите минуту и повторите. Если всё ещё 429 — в каталоге backend: python manage.py axes_reset (django-axes).';
-      } else if (data && typeof data === 'object') {
-        if (typeof (data as { detail?: string }).detail === 'string') {
-          msg = (data as { detail: string }).detail;
-        } else if (status === 400 && Array.isArray((data as { username?: string[] }).username)) {
-          msg = (data as { username: string[] }).username[0] ?? msg;
-        } else if (status === 400 && Array.isArray((data as { password?: string[] }).password)) {
-          msg = (data as { password: string[] }).password[0] ?? msg;
+          'Слишком много попыток входа. Подождите минуту и повторите.';
+      } else if (status === 400 && data && typeof data === 'object') {
+        if (Array.isArray((data as { username?: string[] }).username)) {
+          const u = (data as { username: string[] }).username[0] ?? '';
+          msg = /телефон|phone|логин/i.test(u)
+            ? 'Проверьте правильность номера телефона'
+            : 'Введите номер телефона';
+        } else if (Array.isArray((data as { password?: string[] }).password)) {
+          msg = 'Введите пароль';
         }
+      } else if (status === 401) {
+        msg = 'Неверный номер телефона или пароль. Проверьте введённые данные';
       }
       setError(msg);
     } finally {

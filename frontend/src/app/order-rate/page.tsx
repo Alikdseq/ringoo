@@ -101,10 +101,6 @@ function OrderRateContent() {
   }, [managers, selectedOrder?.store]);
 
   useEffect(() => {
-    if (storeManagers.length === 1) {
-      setManagerId(storeManagers[0]!.id);
-      return;
-    }
     if (managerId && !storeManagers.some(m => m.id === managerId)) {
       setManagerId('');
     }
@@ -117,10 +113,10 @@ function OrderRateContent() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedOrderId || !managerId || rating < 1) return;
+    if (!selectedOrderId || rating < 1) return;
     mutation.mutate({
       order_id: selectedOrderId,
-      manager_id: managerId,
+      manager_id: managerId || undefined,
       rating,
       comment: comment || undefined,
     });
@@ -168,18 +164,8 @@ function OrderRateContent() {
   }
 
   const noOrders = !ordersLoading && !ordersError && rateableOrders.length === 0;
-  const ambiguousManagers =
-    Boolean(selectedOrder) &&
-    !managersLoading &&
-    storeManagers.length > 1 &&
-    !managerId;
   const canSubmit =
-    Boolean(selectedOrderId) &&
-    Boolean(managerId) &&
-    rating >= 1 &&
-    !mutation.isPending &&
-    storeManagers.length > 0 &&
-    !ambiguousManagers;
+    Boolean(selectedOrderId) && rating >= 1 && !mutation.isPending;
 
   return (
     <div className="mx-auto w-full max-w-xl px-4 py-10 sm:px-6 lg:px-8">
@@ -198,10 +184,10 @@ function OrderRateContent() {
         <span className="text-foreground">Оценка менеджера</span>
       </nav>
 
-      <h1 className="mb-2 text-2xl font-semibold text-foreground">Оцените работу менеджера</h1>
+      <h1 className="mb-2 text-2xl font-semibold text-foreground">Оцените заказ</h1>
       <p className="mb-6 text-sm text-foreground-muted">
-        Доступны только ваши завершённые заказы без оценки. Менеджер выбирается из сотрудников
-        магазина заказа.
+        Доступны только ваши завершённые заказы без оценки. Менеджера можно указать, если он
+        обслуживал заказ; для онлайн-заказа поле можно оставить пустым.
       </p>
 
       <form onSubmit={handleSubmit}>
@@ -252,34 +238,32 @@ function OrderRateContent() {
           {!noOrders && selectedOrder ? (
             <div>
               <label htmlFor="rate-manager" className="mb-1 block text-sm text-foreground-muted">
-                Менеджер магазина заказа <span className="text-danger">*</span>
+                Менеджер магазина (необязательно)
               </label>
               {managersLoading ? (
                 <p className="text-sm text-foreground-muted">Загрузка списка менеджеров…</p>
               ) : managersError ? (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                  <p className="mb-2">Не удалось загрузить список менеджеров.</p>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  <p className="mb-2">
+                    Не удалось загрузить список менеджеров. Можно отправить отзыв без менеджера.
+                  </p>
                   <Button variant="outline" size="sm" onClick={() => refetchManagers()}>
                     Повторить
                   </Button>
                 </div>
               ) : storeManagers.length === 0 ? (
                 <p className="text-sm text-foreground-muted">
-                  Для магазина этого заказа нет активных менеджеров. Отправка недоступна.
-                </p>
-              ) : storeManagers.length === 1 ? (
-                <p className="rounded-lg border border-border bg-zinc-50 px-3 py-2 text-sm text-foreground">
-                  {storeManagers[0]!.name}
+                  Для этого заказа нет доступных менеджеров — отзыв будет сохранён без привязки к
+                  менеджеру.
                 </p>
               ) : (
                 <select
                   id="rate-manager"
                   value={managerId}
                   onChange={e => setManagerId(e.target.value)}
-                  required
                   className="w-full rounded-lg border border-border bg-white px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:bg-zinc-900"
                 >
-                  <option value="">Выберите менеджера</option>
+                  <option value="">Без менеджера</option>
                   {storeManagers.map(m => (
                     <option key={m.id} value={m.id}>
                       {m.name}
@@ -287,11 +271,6 @@ function OrderRateContent() {
                   ))}
                 </select>
               )}
-              {ambiguousManagers ? (
-                <p className="mt-2 text-sm text-amber-800">
-                  В магазине несколько менеджеров — выберите того, кто вас обслуживал.
-                </p>
-              ) : null}
             </div>
           ) : null}
 

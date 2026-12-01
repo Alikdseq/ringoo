@@ -2,14 +2,14 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { Download, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import type { Order } from '@/types';
 import {
   getAdminOrder,
   getAdminOrders,
   type OrderListParams,
   updateOrderStatus,
-  exportOrdersCsv,
+  softDeleteAdminOrder,
 } from '@/lib/api/services/orders.service';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -65,21 +65,13 @@ export default function AdminOrdersPage() {
     },
   });
 
-  const handleExport = async () => {
-    try {
-      const blob = await exportOrdersCsv(params);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'orders.csv';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch {
-      // можно добавить уведомление об ошибке, если будет общий toast
-    }
-  };
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => softDeleteAdminOrder(id),
+    onSuccess: () => {
+      setSelectedOrderId(null);
+      void refetch();
+    },
+  });
 
   const orders: Order[] = data?.results ?? [];
   const total = data?.count ?? 0;
@@ -104,16 +96,6 @@ export default function AdminOrdersPage() {
           <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
             <RefreshCw className="mr-2 h-4 w-4" />
             Обновить
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleExport}
-            disabled={orders.length === 0}
-          >
-            <Download className="mr-2 h-4 w-4" />
-            Экспорт CSV
           </Button>
         </div>
       </div>
@@ -463,7 +445,7 @@ export default function AdminOrdersPage() {
                   </ul>
                 </Card>
 
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-sm text-zinc-600">
                     Статус:{' '}
                     <select
@@ -490,15 +472,38 @@ export default function AdminOrdersPage() {
                       )}
                     </select>
                   </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelectedOrderId(null)}
-                  >
-                    Закрыть
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="border-red-200 text-red-700 hover:bg-red-50"
+                      disabled={deleteMutation.isPending}
+                      onClick={() => {
+                        const ok = window.confirm(
+                          `Удалить заказ №${selectedOrder.order_number} из списка админки?\n\nЗапись будет скрыта без удаления платежей и финансовой истории.`
+                        );
+                        if (!ok) return;
+                        deleteMutation.mutate(selectedOrder.id);
+                      }}
+                    >
+                      {deleteMutation.isPending ? 'Удаление…' : 'Удалить заказ'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSelectedOrderId(null)}
+                    >
+                      Закрыть
+                    </Button>
+                  </div>
                 </div>
+                {deleteMutation.isError ? (
+                  <p className="text-sm text-red-600">
+                    Не удалось удалить заказ. Проверьте права или сначала закройте/отмените заказ.
+                  </p>
+                ) : null}
               </div>
             )}
           </div>

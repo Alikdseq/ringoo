@@ -34,7 +34,7 @@
       "route": "Маршрут"
     },
     "heroSideCategoriesLeft": [
-      { "label": "Айфоны", "slug": "iphones", "href": "/catalog/category/apple-2" },
+      { "label": "IPhone", "slug": "iphones", "href": "/catalog/category/apple-2" },
       { "label": "Samsung", "slug": "samsung", "href": "/catalog/category/samsung-2" },
       { "label": "Xiaomi", "slug": "xiaomi", "href": "/catalog/category/xiaomi-2" }
     ],

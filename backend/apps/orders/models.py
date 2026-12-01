@@ -182,6 +182,16 @@ class Order(models.Model):
         null=True,
         verbose_name="Обезличен (удаление аккаунта)",
     )
+    admin_deleted_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        db_index=True,
+        verbose_name="Скрыт в админке",
+        help_text=(
+            "Soft-delete: заказ скрыт из админ-списка без физического удаления "
+            "и без каскада платежей/возвратов."
+        ),
+    )
     checkout_cart_id = models.UUIDField(
         blank=True,
         null=True,

@@ -27,7 +27,7 @@ export type CatalogMainShortcut = {
 export const CATALOG_MAIN_SHORTCUTS: CatalogMainShortcut[] = [
   {
     id: 'iphones',
-    label: 'Айфоны',
+    label: 'IPhone',
     kind: 'category',
     matchTitles: ['APPLE', 'APPLE / IPhone'],
     preferredSlugs: ['apple-2'],

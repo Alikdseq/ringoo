@@ -109,6 +109,24 @@ export default function AdminUserDetailPage() {
           >
             {user.is_active ? 'Заблокировать' : 'Разблокировать'}
           </Button>
+          {user.is_active ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="border-red-200 text-red-700 hover:bg-red-50"
+              disabled={updateMutation.isPending}
+              onClick={() => {
+                const ok = window.confirm(
+                  `Удалить (деактивировать) пользователя ${user.phone}?\n\nЗаказы и финансовая история сохранятся.`
+                );
+                if (!ok) return;
+                updateMutation.mutate({ is_active: false });
+              }}
+            >
+              Удалить
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant={user.is_staff ? 'outline' : 'primary'}
