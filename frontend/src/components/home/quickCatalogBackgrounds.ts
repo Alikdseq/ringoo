@@ -1,12 +1,18 @@
 /** Фоны кнопок быстрого каталога: `public/catologfon/{slug}f.jpg` */
 export const QUICK_CATALOG_BG_BY_SLUG: Record<string, string> = {
   iphone: '/catologfon/iphonef.jpg',
+  iphones: '/catologfon/iphonef.jpg',
   huawei: '/catologfon/huaweif.jpg',
   realme: '/catologfon/realmef.jpg',
   samsung: '/catologfon/samsungf.jpg',
   xiaomi: '/catologfon/xiaomif.jpg',
   tecno: '/catologfon/tecnof.jpg',
   infinix: '/catologfon/infinixf.jpg',
+  // Новые ярлыки быстрых категорий — ближайшие существующие фоны.
+  appliances: '/catologfon/realmef.jpg',
+  headphones: '/catologfon/tecnof.jpg',
+  smartwatches: '/catologfon/huaweif.jpg',
+  powerbanks: '/catologfon/infinixf.jpg',
 };
 
 export function quickCatalogBackgroundForSlug(slug: string): string | undefined {

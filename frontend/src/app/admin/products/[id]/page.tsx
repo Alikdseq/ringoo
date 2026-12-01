@@ -342,15 +342,6 @@ export default function AdminProductEditPage() {
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="block text-xs font-medium text-zinc-500">Бренд</label>
-              <input
-                type="text"
-                value={form.brand ?? ''}
-                onChange={e => handleFormChange('brand', e.target.value)}
-                className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
-              />
-            </div>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">

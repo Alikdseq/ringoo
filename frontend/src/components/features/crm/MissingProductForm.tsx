@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import type { ProductAutocompleteItem } from '@/lib/api/services/products.service';
 import { getProductAutocomplete } from '@/lib/api/services/products.service';
 import { createMissingProductRequest } from '@/lib/api/services/crm.service';
@@ -11,42 +11,41 @@ import { cn } from '@/lib/theme/utils';
 import { ConsentCheckboxes } from '@/components/legal/ConsentCheckboxes';
 
 const AUTCOMPLETE_DEBOUNCE_MS = 300;
+const MIN_LENGTH = 2;
 
 export function MissingProductForm() {
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [productName, setProductName] = useState('');
+  const [debouncedProductName, setDebouncedProductName] = useState('');
   const [comment, setComment] = useState('');
   const [consentPersonal, setConsentPersonal] = useState(false);
   const [consentMarketing, setConsentMarketing] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
-  const [suggestions, setSuggestions] = useState<ProductAutocompleteItem[]>([]);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  const fetchSuggestions = useCallback((q: string) => {
-    if (!q.trim()) {
-      setSuggestions([]);
-      return;
-    }
-    getProductAutocomplete(q).then(list => {
-      setSuggestions(list);
-      setSuggestionsOpen(true);
-    });
-  }, []);
+  useEffect(() => {
+    const t = window.setTimeout(
+      () => setDebouncedProductName(productName.trim()),
+      AUTCOMPLETE_DEBOUNCE_MS
+    );
+    return () => window.clearTimeout(t);
+  }, [productName]);
+
+  const { data: suggestions = [] } = useQuery({
+    queryKey: ['products', 'missing-form-autocomplete', debouncedProductName],
+    queryFn: () => getProductAutocomplete(debouncedProductName),
+    enabled: debouncedProductName.length >= MIN_LENGTH,
+    staleTime: 60_000,
+  });
 
   useEffect(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      fetchSuggestions(productName);
-      debounceRef.current = null;
-    }, AUTCOMPLETE_DEBOUNCE_MS);
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, [productName, fetchSuggestions]);
+    if (suggestions.length > 0 && debouncedProductName.length >= MIN_LENGTH) {
+      setSuggestionsOpen(true);
+    }
+  }, [suggestions, debouncedProductName]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -65,6 +64,7 @@ export function MissingProductForm() {
       setContactName('');
       setContactPhone('');
       setProductName('');
+      setDebouncedProductName('');
       setComment('');
       setConsentPersonal(false);
       setConsentMarketing(false);

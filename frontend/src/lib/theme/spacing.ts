@@ -33,8 +33,8 @@ export const CONTAINER_MAX_WIDTH = '1280px';
 /** Стандартный контейнер витрины (1280px) */
 export const CONTAINER_CLASS = 'mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8';
 
-/** Каталог, акции — 1280px + чуть шире на xl */
-export const CONTAINER_WIDE_CLASS = 'mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8';
+/** Каталог / wide-страницы — чуть шире на xl (карточки каталога дополнительно через CATALOG_*) */
+export const CONTAINER_WIDE_CLASS = 'mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-6 xl:px-8';
 
 /** Фиксированный хедер — без подложки, только «таблетка» */
 export const HEADER_FIXED_CLASS =
@@ -52,9 +52,13 @@ export const HEADER_OUTER_CLASS =
 export const HEADER_PILL_CLASS =
   'box-border w-full max-w-full rounded-full border-2 border-[var(--color-brand)] bg-white shadow-[0_0_0_1px_rgba(34,197,94,0.35),0_0_18px_rgba(34,197,94,0.28),0_0_42px_rgba(34,197,94,0.14)]';
 
-/** Сетка карточек товара: 1 col mobile, 2 md, 3 lg */
+/** Сетка карточек товара (общая): 1 col mobile, 2 md, 3 lg */
 export const PRODUCT_CARD_GRID_CLASS =
   'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-7';
+
+/** Сетка только каталога: шире карточки на 2xl за счёт 4 колонок */
+export const CATALOG_PRODUCT_CARD_GRID_CLASS =
+  'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-6 xl:grid-cols-3 2xl:grid-cols-4 2xl:gap-7';
 
 /** Иконки хедера: компакт на узких экранах, стабильный размер на md+ */
 export const HEADER_ICON_BUTTON_CLASS =

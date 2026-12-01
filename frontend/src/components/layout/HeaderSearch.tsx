@@ -38,11 +38,16 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
       return () => clearTimeout(t);
     }, [query]);
 
-    const { data: results = [], isLoading } = useQuery({
+    const {
+      data: results = [],
+      isLoading,
+      isError,
+    } = useQuery({
       queryKey: ['products', 'autocomplete', debouncedQuery],
       queryFn: () => getProductAutocomplete(debouncedQuery),
       enabled: debouncedQuery.length >= MIN_LENGTH,
       staleTime: 60 * 1000,
+      retry: 1,
     });
 
     const showDropdown = debouncedQuery.length >= MIN_LENGTH && (isOpen || results.length > 0);
@@ -107,6 +112,10 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
             >
               {isLoading ? (
                 <div className="px-3 py-4 text-center text-sm text-foreground-muted">Поиск...</div>
+              ) : isError ? (
+                <div className="px-3 py-4 text-center text-sm text-foreground-muted">
+                  Не удалось загрузить подсказки. Попробуйте ещё раз.
+                </div>
               ) : results.length === 0 ? (
                 <div className="px-3 py-4 text-center text-sm text-foreground-muted">
                   Ничего не найдено
@@ -196,6 +205,10 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                   <>
                     {isLoading ? (
                       <div className="px-4 py-8 text-center text-foreground-muted">Поиск...</div>
+                    ) : isError ? (
+                      <div className="px-4 py-8 text-center text-foreground-muted">
+                        Не удалось загрузить подсказки. Попробуйте ещё раз.
+                      </div>
                     ) : results.length === 0 ? (
                       <div className="px-4 py-8 text-center text-foreground-muted">
                         Ничего не найдено по запросу «{debouncedQuery}»
