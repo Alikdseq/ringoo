@@ -339,7 +339,8 @@ export async function createAdminVideoReview(
   const { data } = await apiClient.post<AdminVideoReviewListItem>(
     '/admin/content/video-reviews/create/',
     formData,
-    { headers: { 'Content-Type': 'multipart/form-data' } }
+    // Сбрасываем default application/json; boundary выставит runtime для FormData.
+    { headers: { 'Content-Type': false } }
   );
   return data;
 }
@@ -351,11 +352,24 @@ export async function updateAdminVideoReview(
   const { data } = await apiClient.patch<AdminVideoReviewListItem>(
     `/admin/content/video-reviews/${id}/`,
     formData,
-    { headers: { 'Content-Type': 'multipart/form-data' } }
+    { headers: { 'Content-Type': false } }
   );
   return data;
 }
 
 export async function deleteAdminVideoReview(id: string): Promise<void> {
   await apiClient.delete(`/admin/content/video-reviews/${id}/`);
+}
+
+export async function importAdminLegacyVideoReviews(): Promise<{
+  created: string[];
+  skipped: string[];
+  errors: string[];
+}> {
+  const { data } = await apiClient.post<{
+    created: string[];
+    skipped: string[];
+    errors: string[];
+  }>('/admin/content/video-reviews/import-legacy/');
+  return data;
 }

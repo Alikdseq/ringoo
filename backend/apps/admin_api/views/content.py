@@ -12,8 +12,10 @@ from rest_framework.generics import (
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.content.models import Article, News, PageGalleryImage, Review, Tag, VideoReview
+from apps.content.static_site_assets import import_legacy_video_reviews, import_static_page_gallery
 from apps.orders.models import ManagerRating
 
 from ..permissions import RINGOO_GROUP_CONTENT, admin_permissions
@@ -365,6 +367,21 @@ class VideoReviewAdminUpdateDeleteView(UpdateAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class VideoReviewAdminImportLegacyView(APIView):
+    """POST — импорт видео из frontend/public/otzivi в VideoReview."""
+
+    permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
+
+    def post(self, request):
+        result = import_legacy_video_reviews()
+        status_code = (
+            status.HTTP_200_OK
+            if not result["errors"] or result["created"] or result["skipped"]
+            else status.HTTP_400_BAD_REQUEST
+        )
+        return Response(result, status=status_code)
+
+
 class PageGalleryAdminSerializer(serializers.ModelSerializer):
     class Meta:
         model = PageGalleryImage
@@ -401,6 +418,21 @@ class PageGalleryAdminCreateView(CreateAPIView):
     parser_classes = [MultiPartParser, FormParser]
 
 
+class PageGalleryAdminImportStaticView(APIView):
+    """POST — импорт фото из frontend/public/magazins в PageGalleryImage."""
+
+    permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
+
+    def post(self, request):
+        result = import_static_page_gallery()
+        status_code = (
+            status.HTTP_200_OK
+            if not result["errors"] or result["created"] or result["skipped"]
+            else status.HTTP_400_BAD_REQUEST
+        )
+        return Response(result, status=status_code)
+
+
 class PageGalleryAdminUpdateDeleteView(UpdateAPIView):
     permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
     queryset = PageGalleryImage.objects.all()
@@ -412,5 +444,22 @@ class PageGalleryAdminUpdateDeleteView(UpdateAPIView):
 
     def delete(self, request, *args, **kwargs):
         instance = self.get_object()
+        image_name = instance.image.name if instance.image else ""
+        shared = False
+        if image_name:
+            shared = (
+                PageGalleryImage.objects.filter(image=image_name)
+                .exclude(pk=instance.pk)
+                .exists()
+            )
+        if instance.image and not shared:
+            try:
+                instance.image.close()
+            except Exception:
+                pass
+            try:
+                instance.image.delete(save=False)
+            except OSError:
+                pass
         instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

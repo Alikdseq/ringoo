@@ -124,16 +124,6 @@ function ordersEligibleForStore(orders: Order[], storeId: string) {
   );
 }
 
-function rateableOrders(orders: Order[]) {
-  return orders.filter(
-    o =>
-      o.store != null &&
-      o.status !== 'cancelled' &&
-      o.closure_result !== 'cancelled' &&
-      !o.has_rating
-  );
-}
-
 function ManagerCard({
   manager,
   orders,
@@ -169,15 +159,14 @@ function ManagerCard({
   if (!isAuthenticated) {
     reviewTitle =
       'Войдите в аккаунт, с которого оформляли заказ в этом магазине — тогда сможете оставить отзыв.';
-  } else if (!ordersLoading && fromStore.length === 0) {
+  } else if (ordersLoading) {
+    reviewTitle = 'Проверяем ваши заказы…';
+  } else if (fromStore.length === 0) {
     reviewTitle =
-      'У вас пока нет заказов, по которым можно оставить отзыв о менеджере';
-  } else if (!ordersLoading && fromStore.length > 0 && !canRate) {
-    reviewTitle = 'Заказы в этом магазине уже оценены.';
+      'Откроется форма: если подходящих заказов нет, отправка будет недоступна.';
+  } else if (!canRate) {
+    reviewTitle = 'Заказы в этом магазине уже оценены — форма покажет подробности.';
   }
-
-  const reviewDisabled =
-    isAuthenticated && (ordersLoading || fromStore.length === 0 || !canRate);
 
   return (
     <Card className="relative overflow-hidden rounded-3xl border border-border bg-white p-5 transition-transform duration-200 hover:scale-[1.02]">
@@ -243,19 +232,12 @@ function ManagerCard({
             <Link href={staffProfilePath(manager.slug)}>Профиль консультанта</Link>
           </Button>
         ) : null}
-        {reviewDisabled ? (
-          <Button type="button" className="w-full" disabled title={reviewTitle}>
+        <Button asChild className="w-full" title={reviewTitle}>
+          <Link href={reviewHref}>
             <Star className="mr-2 h-4 w-4" />
-            {ordersLoading ? 'Проверка заказов…' : 'Оставить отзыв'}
-          </Button>
-        ) : (
-          <Button asChild className="w-full" title={reviewTitle}>
-            <Link href={reviewHref}>
-              <Star className="mr-2 h-4 w-4" />
-              Оставить отзыв
-            </Link>
-          </Button>
-        )}
+            Оставить отзыв
+          </Link>
+        </Button>
       </div>
     </Card>
   );
@@ -289,9 +271,9 @@ function ReviewCard({
           Покупка подтверждена
         </span>
       </div>
-      <p className="mt-4 line-clamp-3 text-sm text-foreground-muted">
-        {comment?.trim() || 'Спасибо! Всё понравилось — быстро и удобно.'}
-      </p>
+      {comment?.trim() ? (
+        <p className="mt-4 line-clamp-3 text-sm text-foreground-muted">{comment.trim()}</p>
+      ) : null}
       <p className="mt-4 text-xs text-foreground-muted">{formatRuDateLong(createdAt)}</p>
     </Card>
   );
@@ -314,7 +296,6 @@ export function AboutContent() {
     enabled: isAuthenticated,
   });
   const orders = ordersData?.results ?? [];
-  const canLeaveAnyManagerReview = rateableOrders(orders).length > 0;
 
   const { data: managers = [], isLoading: managersLoading } = useQuery({
     queryKey: ['managers'],
@@ -663,28 +644,17 @@ export function AboutContent() {
                     {formatCountRu(count, 'отзыв', 'отзыва', 'отзывов')}
                   </p>
                   <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center lg:justify-start">
-                    {isAuthenticated && !ordersLoading && !canLeaveAnyManagerReview ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled
-                        title="У вас пока нет заказов, по которым можно оставить отзыв о менеджере"
+                    <Button asChild variant="secondary">
+                      <Link
+                        href={
+                          isAuthenticated
+                            ? '/order-rate'
+                            : `/login?next=${encodeURIComponent('/order-rate')}`
+                        }
                       >
                         Оставить отзыв о менеджере
-                      </Button>
-                    ) : (
-                      <Button asChild variant="secondary">
-                        <Link
-                          href={
-                            isAuthenticated
-                              ? '/order-rate'
-                              : `/login?next=${encodeURIComponent('/order-rate')}`
-                          }
-                        >
-                          Оставить отзыв о менеджере
-                        </Link>
-                      </Button>
-                    )}
+                      </Link>
+                    </Button>
                     <Button asChild variant="secondary">
                       <Link href="/profile">Все отзывы</Link>
                     </Button>
@@ -734,35 +704,16 @@ export function AboutContent() {
             </div>
           </div>
 
-          <div
-            ref={railReviewsRef}
-            className="no-scrollbar flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2"
-          >
-            {(recent.length > 0
-              ? recent
-              : [
-                  {
-                    rating: 5,
-                    comment: 'Быстро помогли выбрать, всё объяснили.',
-                    created_at: new Date().toISOString(),
-                    manager_name: 'Алан К.',
-                  },
-                  {
-                    rating: 4.8,
-                    comment: 'Отличный сервис, доставка в тот же день.',
-                    created_at: new Date().toISOString(),
-                    manager_name: 'Марина С.',
-                  },
-                  {
-                    rating: 4.9,
-                    comment: 'Понравилось отношение — без навязывания.',
-                    created_at: new Date().toISOString(),
-                    manager_name: 'Руслан М.',
-                  },
-                ]
-            )
-              .slice(0, 8)
-              .map((r, i) => (
+          {recent.length === 0 ? (
+            <p className="rounded-3xl border border-dashed border-border bg-white px-4 py-10 text-center text-sm text-foreground-muted">
+              Отзывов пока нет.
+            </p>
+          ) : (
+            <div
+              ref={railReviewsRef}
+              className="no-scrollbar flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2"
+            >
+              {recent.slice(0, 8).map((r, i) => (
                 <ReviewCard
                   key={`${r.created_at}-${i}`}
                   rating={r.rating}
@@ -771,7 +722,8 @@ export function AboutContent() {
                   managerName={r.manager_name}
                 />
               ))}
-          </div>
+            </div>
+          )}
         </div>
       </section>
 

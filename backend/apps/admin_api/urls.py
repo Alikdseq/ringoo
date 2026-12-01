@@ -246,6 +246,11 @@ urlpatterns = [
         name="video-review-update-delete",
     ),
     path(
+        "content/video-reviews/import-legacy/",
+        content.VideoReviewAdminImportLegacyView.as_view(),
+        name="video-review-import-legacy",
+    ),
+    path(
         "content/page-gallery/",
         content.PageGalleryAdminListView.as_view(),
         name="page-gallery-list",
@@ -254,6 +259,11 @@ urlpatterns = [
         "content/page-gallery/create/",
         content.PageGalleryAdminCreateView.as_view(),
         name="page-gallery-create",
+    ),
+    path(
+        "content/page-gallery/import-static/",
+        content.PageGalleryAdminImportStaticView.as_view(),
+        name="page-gallery-import-static",
     ),
     path(
         "content/page-gallery/<uuid:pk>/",

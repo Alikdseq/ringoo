@@ -65,13 +65,19 @@ function OrderRateContent() {
     enabled: isAuthenticated,
   });
 
+  const lockedManager = useMemo(() => {
+    if (!managerIdFromUrl) return null;
+    return managers.find(m => String(m.id) === String(managerIdFromUrl)) ?? null;
+  }, [managers, managerIdFromUrl]);
+
   const rateableOrders = useMemo(() => {
     const list = ordersData?.results ?? [];
     return list.filter(isRateableOrder).filter(o => {
       if (storeIdFromUrl) return String(o.store) === String(storeIdFromUrl);
+      if (lockedManager?.store?.id) return String(o.store) === String(lockedManager.store.id);
       return true;
     });
-  }, [ordersData?.results, storeIdFromUrl]);
+  }, [ordersData?.results, storeIdFromUrl, lockedManager?.store?.id]);
 
   useEffect(() => {
     if (!selectedOrderId && rateableOrders.length === 1) {
@@ -95,9 +101,17 @@ function OrderRateContent() {
     if (!selectedOrder?.store) return [];
     const storeId = String(selectedOrder.store);
     return managers.filter(m => String(m.store.id) === storeId);
-  }, [managers, selectedOrder?.store, managerIdFromUrl]);
+  }, [managers, selectedOrder?.store]);
+
+  const managerLockedToCard =
+    Boolean(managerIdFromUrl) &&
+    storeManagers.some(m => String(m.id) === String(managerIdFromUrl));
 
   useEffect(() => {
+    if (managerLockedToCard) {
+      setManagerId(managerIdFromUrl);
+      return;
+    }
     if (storeManagers.length === 1) {
       setManagerId(storeManagers[0]!.id);
       return;
@@ -109,7 +123,13 @@ function OrderRateContent() {
     if (managerId && !storeManagers.some(m => m.id === managerId)) {
       setManagerId('');
     }
-  }, [storeManagers, managerIdFromUrl, managerId]);
+  }, [storeManagers, managerIdFromUrl, managerId, managerLockedToCard]);
+
+  const selectedManagerName = useMemo(() => {
+    if (lockedManager) return lockedManager.name;
+    const fromStore = storeManagers.find(m => String(m.id) === String(managerId));
+    return fromStore?.name ?? '';
+  }, [lockedManager, storeManagers, managerId]);
 
   const mutation = useMutation({
     mutationFn: submitOrderRating,
@@ -169,12 +189,19 @@ function OrderRateContent() {
   }
 
   const noOrders = !ordersLoading && !ordersError && rateableOrders.length === 0;
+  const ambiguousManagers =
+    Boolean(selectedOrder) &&
+    !managersLoading &&
+    storeManagers.length > 1 &&
+    !managerLockedToCard &&
+    !managerId;
   const canSubmit =
     Boolean(selectedOrderId) &&
     Boolean(managerId) &&
     rating >= 1 &&
     !mutation.isPending &&
-    storeManagers.length > 0;
+    storeManagers.length > 0 &&
+    !ambiguousManagers;
 
   return (
     <div className="mx-auto w-full max-w-xl px-4 py-10 sm:px-6 lg:px-8">
@@ -195,12 +222,22 @@ function OrderRateContent() {
 
       <h1 className="mb-2 text-2xl font-semibold text-foreground">Оцените работу менеджера</h1>
       <p className="mb-6 text-sm text-foreground-muted">
-        Выберите заказ — менеджер определяется по магазину этого заказа. Повторная оценка одного
-        заказа недоступна.
+        Выберите заказ. Менеджер привязан к магазину заказа
+        {lockedManager ? ' и уже выбран по карточке, с которой вы перешли.' : '.'} Повторная оценка
+        одного заказа недоступна.
       </p>
 
       <form onSubmit={handleSubmit}>
         <Card className="space-y-4 p-6">
+          {(lockedManager || selectedManagerName) && (
+            <div>
+              <p className="mb-1 text-sm text-foreground-muted">Менеджер</p>
+              <p className="rounded-lg border border-border bg-zinc-50 px-3 py-2 text-sm font-medium text-foreground">
+                {lockedManager?.name || selectedManagerName}
+              </p>
+            </div>
+          )}
+
           {ordersLoading ? (
             <p className="text-sm text-foreground-muted">Загрузка заказов…</p>
           ) : ordersError ? (
@@ -257,11 +294,12 @@ function OrderRateContent() {
                 </div>
               ) : storeManagers.length === 0 ? (
                 <p className="text-sm text-foreground-muted">
-                  Для магазина этого заказа нет активных менеджеров. Обратитесь в поддержку.
+                  Для магазина этого заказа нет активных менеджеров. Отправка недоступна.
                 </p>
-              ) : storeManagers.length === 1 ? (
+              ) : managerLockedToCard || storeManagers.length === 1 ? (
                 <p className="rounded-lg border border-border bg-zinc-50 px-3 py-2 text-sm text-foreground">
-                  {storeManagers[0]!.name}
+                  {storeManagers.find(m => String(m.id) === String(managerId))?.name ||
+                    storeManagers[0]!.name}
                 </p>
               ) : (
                 <select
@@ -279,6 +317,12 @@ function OrderRateContent() {
                   ))}
                 </select>
               )}
+              {ambiguousManagers ? (
+                <p className="mt-2 text-sm text-amber-800">
+                  В магазине несколько менеджеров — выберите одного из списка. Случайная подстановка
+                  не используется.
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -294,6 +338,7 @@ function OrderRateContent() {
                       key={v}
                       type="button"
                       onClick={() => setRating(v)}
+                      disabled={noOrders}
                       className={cn(
                         'rounded p-2 transition-colors',
                         rating >= v ? 'text-amber-500' : 'text-zinc-300 hover:text-zinc-400'
@@ -316,6 +361,7 @@ function OrderRateContent() {
                   onChange={e => setComment(e.target.value)}
                   rows={3}
                   maxLength={2000}
+                  disabled={noOrders}
                   className="w-full rounded-lg border border-border bg-white px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:bg-zinc-900"
                 />
               </div>

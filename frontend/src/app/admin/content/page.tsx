@@ -15,6 +15,7 @@ import {
   createAdminVideoReview,
   updateAdminVideoReview,
   deleteAdminVideoReview,
+  importAdminLegacyVideoReviews,
   createAdminArticle,
   updateAdminArticle,
   getAdminArticle,
@@ -41,6 +42,7 @@ import {
   createAdminPageGallery,
   deleteAdminPageGallery,
   getAdminPageGallery,
+  importAdminStaticPageGallery,
   type PageGalleryPlacement,
 } from '@/lib/api/services/pageGallery.service';
 
@@ -1047,9 +1049,11 @@ function ReviewsTab() {
 
 function VideoReviewsTab() {
   const [page, setPage] = useState(1);
+  const [showForm, setShowForm] = useState(false);
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [posterFile, setPosterFile] = useState<File | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
   const [form, setForm] = useState({
     title: '',
     author_name: '',
@@ -1071,9 +1075,22 @@ function VideoReviewsTab() {
       setVideoFile(null);
       setPosterFile(null);
       setFormError(null);
+      setShowForm(false);
       void refetch();
     },
     onError: () => setFormError('Не удалось загрузить видеоотзыв. Проверьте формат и размер файла.'),
+  });
+
+  const importMutation = useMutation({
+    mutationFn: () => importAdminLegacyVideoReviews(),
+    onSuccess: result => {
+      setImportMessage(
+        `Импорт: добавлено ${result.created.length}, пропущено ${result.skipped.length}` +
+          (result.errors.length ? `, ошибок ${result.errors.length}` : '')
+      );
+      void refetch();
+    },
+    onError: () => setImportMessage('Не удалось импортировать видео с сайта.'),
   });
 
   const patchMutation = useMutation({
@@ -1127,93 +1144,118 @@ function VideoReviewsTab() {
             Блок на главной. Неактивные записи остаются здесь, но скрыты на сайте.
           </p>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Обновить
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              setShowForm(v => !v);
+              setFormError(null);
+            }}
+          >
+            {showForm ? 'Скрыть форму' : 'Добавить видеоотзыв'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={importMutation.isPending}
+            onClick={() => importMutation.mutate()}
+          >
+            {importMutation.isPending ? 'Импорт…' : 'Импорт с сайта'}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Обновить
+          </Button>
+        </div>
       </div>
 
-      <Card className="space-y-3 p-4">
-        <h3 className="text-sm font-medium text-zinc-900">Добавить видеоотзыв</h3>
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleCreate}>
-          <label className="text-xs text-zinc-600">
-            Автор *
-            <input
-              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
-              value={form.author_name}
-              onChange={e => setForm(f => ({ ...f, author_name: e.target.value }))}
-              required
-            />
-          </label>
-          <label className="text-xs text-zinc-600">
-            Заголовок
-            <input
-              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
-              value={form.title}
-              onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
-            />
-          </label>
-          <label className="text-xs text-zinc-600">
-            Город
-            <input
-              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
-              value={form.city}
-              onChange={e => setForm(f => ({ ...f, city: e.target.value }))}
-            />
-          </label>
-          <label className="text-xs text-zinc-600">
-            Порядок
-            <input
-              type="number"
-              min={0}
-              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
-              value={form.sort_order}
-              onChange={e => setForm(f => ({ ...f, sort_order: Number(e.target.value) || 0 }))}
-            />
-          </label>
-          <label className="text-xs text-zinc-600 sm:col-span-2">
-            Короткий текст
-            <input
-              className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
-              value={form.quote}
-              onChange={e => setForm(f => ({ ...f, quote: e.target.value }))}
-            />
-          </label>
-          <label className="text-xs text-zinc-600">
-            Видеофайл * (.mp4 / .webm / .mov, до 10 МБ)
-            <input
-              type="file"
-              accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
-              className="mt-1 block w-full text-sm"
-              onChange={e => setVideoFile(e.target.files?.[0] ?? null)}
-              required
-            />
-          </label>
-          <label className="text-xs text-zinc-600">
-            Обложка (poster)
-            <input
-              type="file"
-              accept="image/*"
-              className="mt-1 block w-full text-sm"
-              onChange={e => setPosterFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
-          <label className="flex items-center gap-2 text-sm text-zinc-700 sm:col-span-2">
-            <input
-              type="checkbox"
-              checked={form.is_active}
-              onChange={e => setForm(f => ({ ...f, is_active: e.target.checked }))}
-            />
-            Опубликовать на главной
-          </label>
-          {formError ? <p className="text-xs text-red-600 sm:col-span-2">{formError}</p> : null}
-          <div className="sm:col-span-2">
-            <Button type="submit" size="sm" disabled={createMutation.isPending}>
-              {createMutation.isPending ? 'Загрузка…' : 'Добавить'}
-            </Button>
-          </div>
-        </form>
-      </Card>
+      {importMessage ? <p className="text-xs text-zinc-600">{importMessage}</p> : null}
+
+      {showForm ? (
+        <Card className="space-y-3 p-4">
+          <h3 className="text-sm font-medium text-zinc-900">Добавить видеоотзыв</h3>
+          <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleCreate}>
+            <label className="text-xs text-zinc-600">
+              Автор *
+              <input
+                className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                value={form.author_name}
+                onChange={e => setForm(f => ({ ...f, author_name: e.target.value }))}
+                required
+              />
+            </label>
+            <label className="text-xs text-zinc-600">
+              Заголовок
+              <input
+                className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                value={form.title}
+                onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
+              />
+            </label>
+            <label className="text-xs text-zinc-600">
+              Город
+              <input
+                className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                value={form.city}
+                onChange={e => setForm(f => ({ ...f, city: e.target.value }))}
+              />
+            </label>
+            <label className="text-xs text-zinc-600">
+              Порядок
+              <input
+                type="number"
+                min={0}
+                className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                value={form.sort_order}
+                onChange={e => setForm(f => ({ ...f, sort_order: Number(e.target.value) || 0 }))}
+              />
+            </label>
+            <label className="text-xs text-zinc-600 sm:col-span-2">
+              Короткий текст
+              <input
+                className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                value={form.quote}
+                onChange={e => setForm(f => ({ ...f, quote: e.target.value }))}
+              />
+            </label>
+            <label className="text-xs text-zinc-600">
+              Видеофайл * (.mp4 / .webm / .mov, до 10 МБ)
+              <input
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                className="mt-1 block w-full text-sm"
+                onChange={e => setVideoFile(e.target.files?.[0] ?? null)}
+                required
+              />
+            </label>
+            <label className="text-xs text-zinc-600">
+              Обложка (poster)
+              <input
+                type="file"
+                accept="image/*"
+                className="mt-1 block w-full text-sm"
+                onChange={e => setPosterFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+            <label className="flex items-center gap-2 text-sm text-zinc-700 sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={form.is_active}
+                onChange={e => setForm(f => ({ ...f, is_active: e.target.checked }))}
+              />
+              Опубликовать на главной
+            </label>
+            {formError ? <p className="text-xs text-red-600 sm:col-span-2">{formError}</p> : null}
+            <div className="sm:col-span-2">
+              <Button type="submit" size="sm" disabled={createMutation.isPending}>
+                {createMutation.isPending ? 'Загрузка…' : 'Добавить'}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      ) : null}
 
       <Card className="overflow-hidden">
         {isLoading ? (
@@ -1361,6 +1403,7 @@ function GalleryTab() {
   const [file, setFile] = useState<File | null>(null);
   const [altText, setAltText] = useState('');
   const [sortOrder, setSortOrder] = useState(0);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
 
   const { data, isLoading, refetch, isFetching } = useQuery({
     queryKey: ['admin', 'page-gallery', placement],
@@ -1388,6 +1431,19 @@ function GalleryTab() {
     },
   });
 
+  const importMutation = useMutation({
+    mutationFn: () => importAdminStaticPageGallery(),
+    onSuccess: result => {
+      setImportMessage(
+        `Импорт magazins: добавлено ${result.created.length}, пропущено ${result.skipped.length}` +
+          (result.errors.length ? `, ошибок ${result.errors.length}` : '')
+      );
+      setPlacement('stores_hero');
+      void refetch();
+    },
+    onError: () => setImportMessage('Не удалось импортировать фото с сайта.'),
+  });
+
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteAdminPageGallery(id),
     onSuccess: () => void refetch(),
@@ -1396,7 +1452,19 @@ function GalleryTab() {
   return (
     <div className="space-y-6">
       <Card className="p-6">
-        <h2 className="mb-4 text-lg font-semibold text-zinc-900">Добавить фото</h2>
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-lg font-semibold text-zinc-900">Добавить фото</h2>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={importMutation.isPending}
+            onClick={() => importMutation.mutate()}
+          >
+            {importMutation.isPending ? 'Импорт…' : 'Импорт фото с сайта'}
+          </Button>
+        </div>
+        {importMessage ? <p className="mb-3 text-xs text-zinc-600">{importMessage}</p> : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-sm text-zinc-600">Страница</label>
@@ -1454,31 +1522,44 @@ function GalleryTab() {
         {isLoading ? (
           <Loading />
         ) : items.length === 0 ? (
-          <p className="text-sm text-zinc-500">Нет изображений для этой страницы.</p>
+          <p className="text-sm text-zinc-500">
+            Нет изображений для этой страницы. Для «Магазины» нажмите «Импорт фото с сайта», если
+            файлы уже лежат в public/magazins.
+          </p>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {items.map(item => (
-              <li key={item.id} className="rounded-xl border border-zinc-200 p-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={item.image}
-                  alt={item.alt_text}
-                  className="mb-2 aspect-[4/3] w-full rounded-lg object-cover"
-                />
-                <p className="text-xs text-zinc-500">Порядок: {item.sort_order}</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="mt-2 text-red-600"
-                  onClick={() => {
-                    if (window.confirm('Удалить изображение?')) deleteMutation.mutate(item.id);
-                  }}
-                >
-                  Удалить
-                </Button>
-              </li>
-            ))}
+            {items.map(item => {
+              const src = getMediaUrl(item.image) || item.image;
+              return (
+                <li key={item.id} className="rounded-xl border border-zinc-200 p-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={src}
+                    alt={item.alt_text}
+                    className="mb-2 aspect-[4/3] w-full rounded-lg object-cover"
+                  />
+                  <p className="text-xs text-zinc-500">
+                    {placement === 'stores_hero' ? 'Магазины' : 'О нас'} · порядок {item.sort_order}
+                  </p>
+                  {item.alt_text ? (
+                    <p className="mt-1 truncate text-xs text-zinc-400" title={item.alt_text}>
+                      {item.alt_text}
+                    </p>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-2 text-red-600"
+                    onClick={() => {
+                      if (window.confirm('Удалить изображение?')) deleteMutation.mutate(item.id);
+                    }}
+                  >
+                    Удалить
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </Card>

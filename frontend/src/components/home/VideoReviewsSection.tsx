@@ -18,18 +18,6 @@ type VideoReviewItem = {
   poster: string | null;
 };
 
-/** Legacy public asset until admin uploads replace the feed. */
-const LEGACY_FALLBACK: VideoReviewItem[] = [
-  {
-    id: 'legacy-vr-1',
-    name: 'Покупатель',
-    city: 'Ringoo',
-    quote: 'Реальный отзыв из магазина — смотрите видео.',
-    src: '/otzivi/%D0%BE%D1%82%D0%B7%D1%8B%D0%B21.MP4',
-    poster: null,
-  },
-];
-
 function encodePublicAssetUrl(src: string): string {
   if (!src.startsWith('/')) return src;
   return src
@@ -247,17 +235,14 @@ export function VideoReviewsSection() {
   }, []);
 
   const items = useMemo<VideoReviewItem[]>(() => {
-    if (apiRows.length) {
-      return apiRows.map(row => ({
-        id: row.id,
-        name: row.author_name || row.title || 'Покупатель',
-        city: row.city || '',
-        quote: row.quote || row.title || '',
-        src: row.video_url ? encodePublicAssetUrl(row.video_url) : null,
-        poster: row.poster_url ? encodePublicAssetUrl(row.poster_url) : null,
-      }));
-    }
-    return LEGACY_FALLBACK;
+    return apiRows.map(row => ({
+      id: row.id,
+      name: row.author_name || row.title || 'Покупатель',
+      city: row.city || '',
+      quote: row.quote || row.title || '',
+      src: row.video_url ? encodePublicAssetUrl(row.video_url) : null,
+      poster: row.poster_url ? encodePublicAssetUrl(row.poster_url) : null,
+    }));
   }, [apiRows]);
 
   const registerRef = useCallback((id: string, el: HTMLVideoElement | null) => {
@@ -335,7 +320,11 @@ export function VideoReviewsSection() {
           </div>
         </div>
 
-        {viewport === 'mobile' ? (
+        {items.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-border bg-white/60 px-4 py-10 text-center text-sm text-foreground-muted">
+            Видеоотзывов пока нет.
+          </p>
+        ) : viewport === 'mobile' ? (
           <div
             className={cn(
               'h-[calc(100dvh-220px)] overflow-y-auto pr-1',

@@ -146,10 +146,14 @@ export function StoresContent() {
   });
 
   const storesHeroGallery = useMemo(() => {
+    // Источник истины — PageGalleryImage через API; static — только временный fallback.
+    if (storesHeroGalleryApi.length > 0) {
+      return storesHeroGalleryApi;
+    }
     if (magazinStaticUrls.length > 0) {
       return magazinUrlsToGalleryImages(magazinStaticUrls);
     }
-    return storesHeroGalleryApi;
+    return [];
   }, [magazinStaticUrls, storesHeroGalleryApi]);
 
   const stores: Store[] = useMemo(
