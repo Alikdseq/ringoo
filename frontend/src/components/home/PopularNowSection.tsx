@@ -30,7 +30,14 @@ export function PopularNowSection({ initialCollection }: PopularNowSectionProps)
 
   const products: Product[] = (query.data?.results ?? []).slice(0, 3);
   const isLoading = query.isPending && !initialCollection;
-  const errorText = query.isError ? getFriendlyErrorMessage(query.error) : null;
+  const mode = query.data?.mode ?? '';
+  const collectionFault =
+    mode.startsWith('http_') || mode === 'fetch_error'
+      ? 'Не удалось загрузить подборку. Обновите страницу или проверьте API.'
+      : null;
+  const errorText = query.isError
+    ? getFriendlyErrorMessage(query.error)
+    : collectionFault;
 
   return (
     <section className={HOME_SECTION_CLASS}>

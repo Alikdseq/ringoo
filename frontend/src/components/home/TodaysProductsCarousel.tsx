@@ -58,7 +58,14 @@ export function TodaysProductsCarousel({ initialCollection }: TodaysProductsCaro
 
   const products: Product[] = (query.data?.results ?? []).slice(0, DISPLAY_LIMIT);
   const isLoading = query.isPending && !initialCollection;
-  const errorText = query.isError ? getFriendlyErrorMessage(query.error) : null;
+  const mode = query.data?.mode ?? '';
+  const collectionFault =
+    mode.startsWith('http_') || mode === 'fetch_error'
+      ? 'Не удалось загрузить подборку. Обновите страницу или проверьте API.'
+      : null;
+  const errorText = query.isError
+    ? getFriendlyErrorMessage(query.error)
+    : collectionFault;
 
   return (
     <section ref={sectionRef} className={cn('relative', HOME_SECTION_CLASS)}>

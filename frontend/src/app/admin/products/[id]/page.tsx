@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import {
   getAdminProduct,
@@ -34,6 +34,7 @@ interface RouteParams {
 export default function AdminProductEditPage() {
   const params = useParams() as unknown as RouteParams;
   const productId = params.id;
+  const queryClient = useQueryClient();
 
   const [form, setForm] = useState<AdminProductPayload | null>(null);
   const [formSyncKey, setFormSyncKey] = useState<string | null>(null);
@@ -81,6 +82,7 @@ export default function AdminProductEditPage() {
     mutationFn: (payload: AdminProductPayload) => updateAdminProduct(productId, payload),
     onSuccess: () => {
       void refetchProduct();
+      void queryClient.invalidateQueries({ queryKey: ['products', 'home'] });
     },
   });
 

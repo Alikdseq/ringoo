@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import type { AdminProductPayload } from '@/lib/api/services/adminProducts.service';
 import { createAdminProduct, uploadProductImage } from '@/lib/api/services/adminProducts.service';
@@ -28,6 +28,7 @@ const emptyForm: AdminProductPayload = {
 
 export default function AdminProductCreatePage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [form, setForm] = useState<AdminProductPayload>(emptyForm);
   const [slugTouched, setSlugTouched] = useState(false);
   const [pendingImages, setPendingImages] = useState<File[]>([]);
@@ -57,6 +58,7 @@ export default function AdminProductCreatePage() {
       return product;
     },
     onSuccess: product => {
+      void queryClient.invalidateQueries({ queryKey: ['products', 'home'] });
       router.replace(`/admin/products/${product.id}`);
     },
   });

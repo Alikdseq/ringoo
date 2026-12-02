@@ -19,6 +19,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Loading } from '@/components/ui/Loading';
+import { getFriendlyErrorMessage } from '@/lib/errors';
 
 const emptyForm: AdminManagerForm = {
   name: '',
@@ -94,10 +95,10 @@ export default function AdminManagersPage() {
       applyManagerToForm(saved);
       setStatusMessage({ type: 'ok', text: 'Менеджер создан. Данные сохранены.' });
     },
-    onError: () => {
+    onError: (error) => {
       setStatusMessage({
         type: 'err',
-        text: 'Не удалось сохранить. Проверьте поля и попробуйте снова.',
+        text: `Не удалось сохранить. ${getFriendlyErrorMessage(error)}`,
       });
     },
   });
@@ -111,10 +112,10 @@ export default function AdminManagersPage() {
       applyManagerToForm(saved);
       setStatusMessage({ type: 'ok', text: 'Изменения сохранены. ФИО и данные обновлены.' });
     },
-    onError: () => {
+    onError: (error) => {
       setStatusMessage({
         type: 'err',
-        text: 'Не удалось сохранить изменения. Данные на сайте не обновлены.',
+        text: `Не удалось сохранить изменения. ${getFriendlyErrorMessage(error)}`,
       });
     },
   });

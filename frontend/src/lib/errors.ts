@@ -13,17 +13,19 @@ function formatDrfErrorBody(data: unknown): string | null {
   const parts: string[] = [];
   for (const [key, value] of Object.entries(d)) {
     if (key === 'detail') continue;
+    // Не тащим потенциально чувствительные ключи в UI.
+    if (/password|token|secret|authorization/i.test(key)) continue;
     if (typeof value === 'string' && value.trim()) {
-      parts.push(value.trim());
+      parts.push(`${key}: ${value.trim()}`);
     } else if (Array.isArray(value)) {
-      const first = value.find(v => typeof v === 'string') as string | undefined;
-      if (first?.trim()) parts.push(first.trim());
+      const texts = value.filter((v): v is string => typeof v === 'string' && Boolean(v.trim()));
+      if (texts.length) parts.push(`${key}: ${texts.join(' ')}`);
     } else if (value && typeof value === 'object') {
       const nested = formatDrfErrorBody(value);
-      if (nested) parts.push(nested);
+      if (nested) parts.push(`${key}: ${nested}`);
     }
   }
-  return parts.length ? parts.join(' ') : null;
+  return parts.length ? parts.join('; ') : null;
 }
 
 /**

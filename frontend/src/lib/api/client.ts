@@ -54,8 +54,25 @@ export const apiClient = axios.create({
 const UNSAFE_METHODS = new Set(['post', 'put', 'patch', 'delete']);
 
 apiClient.interceptors.request.use(config => {
+  config.headers = config.headers ?? {};
+
+  // Instance default Content-Type: application/json ломает multipart:
+  // без boundary Django/DRF не парсит FormData → 400 на admin managers/uploads.
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+    const headers = config.headers as {
+      delete?: (key: string) => void;
+      'Content-Type'?: unknown;
+      common?: { 'Content-Type'?: unknown };
+    };
+    if (typeof headers.delete === 'function') {
+      headers.delete('Content-Type');
+    } else {
+      delete headers['Content-Type'];
+      if (headers.common) delete headers.common['Content-Type'];
+    }
+  }
+
   if (authCookiesMode()) {
-    config.headers = config.headers ?? {};
     config.headers['X-Auth-Cookies'] = '1';
     const method = (config.method ?? 'get').toLowerCase();
     if (UNSAFE_METHODS.has(method)) {
@@ -68,7 +85,6 @@ apiClient.interceptors.request.use(config => {
   }
   const token = getAccessToken();
   if (token) {
-    config.headers = config.headers ?? {};
     if (!config.headers.Authorization) {
       config.headers.Authorization = `Bearer ${token}`;
     }
