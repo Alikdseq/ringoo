@@ -164,7 +164,7 @@ function ManagerCard({ manager }: { manager: Manager }) {
           </p>
 
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            {hasRating ? (
+            {hasRating && avg != null && avgLabel != null ? (
               <>
                 <StarRating value={avg} />
                 <span className="font-semibold text-foreground">{avgLabel}</span>
