@@ -287,6 +287,8 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "reviews_count",
             "is_active",
             "is_featured",
+            "show_in_popular_now",
+            "show_in_todays_products",
             "meta_title",
             "meta_description",
             "images",

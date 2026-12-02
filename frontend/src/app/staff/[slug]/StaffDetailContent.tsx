@@ -158,11 +158,19 @@ export function StaffDetailContent({ slug }: Props) {
               {hasRating ? (
                 <>
                   <StarRating value={avg} />
-                  <span className="font-semibold text-foreground">{avg.toFixed(1)}</span>
-                  <span className="text-sm text-foreground-muted">({count} отзывов)</span>
+                  <span className="font-semibold text-foreground">
+                    {avg.toFixed(1).replace('.', ',')}
+                  </span>
+                  <span className="text-sm text-foreground-muted">
+                    {count}{' '}
+                    {count === 1 ? 'оценка' : count >= 2 && count <= 4 ? 'оценки' : 'оценок'}
+                  </span>
                 </>
               ) : (
-                <span className="text-sm text-foreground-muted">Пока нет оценок</span>
+                <>
+                  <span className="text-sm text-foreground-muted">Пока нет оценок</span>
+                  <span className="text-sm text-foreground-muted">0 оценок</span>
+                </>
               )}
             </div>
             <p className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground-muted sm:justify-start">

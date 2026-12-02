@@ -156,9 +156,13 @@ export function StoresContent() {
     return [];
   }, [magazinStaticUrls, storesHeroGalleryApi]);
 
-  const stores: Store[] = useMemo(
-    () => (data?.results ?? []).filter(isPublicStoreMapCandidate),
-    [data?.results]
+  /** Список карточек — все активные магазины из API (включая склад/warehouse). */
+  const stores: Store[] = useMemo(() => data?.results ?? [], [data?.results]);
+
+  /** Маркеры карты — только точки с физической локацией. */
+  const mapStores: Store[] = useMemo(
+    () => stores.filter(isPublicStoreMapCandidate),
+    [stores]
   );
 
   /** Единый график для hero — только если у всех магазинов одинаковые working_hours. */
@@ -654,7 +658,7 @@ export function StoresContent() {
 
             <div className="overflow-hidden max-md:rounded-2xl md:rounded-3xl md:border md:border-border md:bg-white">
               <StoresMapDynamic
-                stores={filteredStores}
+                stores={filteredStores.filter(isPublicStoreMapCandidate)}
                 selectedStoreId={selectedStoreId}
                 onSelectStore={id => {
                   setSelectedStoreId(id);

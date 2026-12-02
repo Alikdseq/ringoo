@@ -38,10 +38,31 @@ export default function AdminManagersPage() {
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photo2File, setPhoto2File] = useState<File | null>(null);
   const [search, setSearch] = useState('');
+  const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
 
   const invalidatePublicManagers = () => {
     void queryClient.invalidateQueries({ queryKey: ['managers'] });
+    void queryClient.invalidateQueries({ queryKey: ['manager'] });
     void queryClient.invalidateQueries({ queryKey: ['stores'] });
+    void queryClient.invalidateQueries({ queryKey: ['store'] });
+  };
+
+  const applyManagerToForm = (m: AdminManagerListItem) => {
+    setEditingId(m.id);
+    setForm({
+      name: m.name,
+      slug: m.slug,
+      job_title: m.job_title || '',
+      bio: m.bio || '',
+      store: m.store,
+      is_active: m.is_active,
+      photo_alt: m.photo_alt || '',
+      photo_2_alt: m.photo_2_alt || '',
+    });
+    setPhotoFile(null);
+    setPhoto2File(null);
   };
 
   const { data: storesData } = useQuery({
@@ -67,20 +88,34 @@ export default function AdminManagersPage() {
   const createMutation = useMutation({
     mutationFn: () =>
       createAdminManager(buildManagerFormData(form, { photo: photoFile, photo_2: photo2File })),
-    onSuccess: () => {
+    onSuccess: saved => {
       void refetch();
       invalidatePublicManagers();
-      resetForm();
+      applyManagerToForm(saved);
+      setStatusMessage({ type: 'ok', text: 'Менеджер создан. Данные сохранены.' });
+    },
+    onError: () => {
+      setStatusMessage({
+        type: 'err',
+        text: 'Не удалось сохранить. Проверьте поля и попробуйте снова.',
+      });
     },
   });
 
   const updateMutation = useMutation({
     mutationFn: (id: string) =>
       updateAdminManager(id, buildManagerFormData(form, { photo: photoFile, photo_2: photo2File })),
-    onSuccess: () => {
+    onSuccess: saved => {
       void refetch();
       invalidatePublicManagers();
-      resetForm();
+      applyManagerToForm(saved);
+      setStatusMessage({ type: 'ok', text: 'Изменения сохранены. ФИО и данные обновлены.' });
+    },
+    onError: () => {
+      setStatusMessage({
+        type: 'err',
+        text: 'Не удалось сохранить изменения. Данные на сайте не обновлены.',
+      });
     },
   });
 
@@ -90,23 +125,16 @@ export default function AdminManagersPage() {
       void refetch();
       invalidatePublicManagers();
       resetForm();
+      setStatusMessage({ type: 'ok', text: 'Менеджер удалён.' });
+    },
+    onError: () => {
+      setStatusMessage({ type: 'err', text: 'Не удалось удалить менеджера.' });
     },
   });
 
   const startEdit = (m: AdminManagerListItem) => {
-    setEditingId(m.id);
-    setForm({
-      name: m.name,
-      slug: m.slug,
-      job_title: m.job_title || '',
-      bio: m.bio || '',
-      store: m.store,
-      is_active: m.is_active,
-      photo_alt: m.photo_alt || '',
-      photo_2_alt: m.photo_2_alt || '',
-    });
-    setPhotoFile(null);
-    setPhoto2File(null);
+    setStatusMessage(null);
+    applyManagerToForm(m);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -135,6 +163,16 @@ export default function AdminManagersPage() {
         <h2 className="mb-4 text-lg font-semibold text-zinc-900">
           {editingId ? 'Редактировать менеджера' : 'Добавить менеджера'}
         </h2>
+        {statusMessage && (
+          <p
+            className={`mb-4 text-sm ${
+              statusMessage.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
+            }`}
+            role="status"
+          >
+            {statusMessage.text}
+          </p>
+        )}
         <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-sm text-zinc-600">ФИО *</label>

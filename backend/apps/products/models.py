@@ -178,6 +178,18 @@ class Product(models.Model):
     reviews_count = models.IntegerField(default=0, verbose_name="Количество отзывов")
     is_active = models.BooleanField(default=True, verbose_name="Активен")
     is_featured = models.BooleanField(default=False, verbose_name="Рекомендуемый")
+    show_in_popular_now = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name="Показывать в «Популярное сейчас»",
+        help_text="Ручной выбор для блока главной. Не участвует в обмене с 1С.",
+    )
+    show_in_todays_products = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name="Показывать в «Товары дня»",
+        help_text="Ручной выбор для блока главной. Не участвует в обмене с 1С.",
+    )
     meta_title = models.CharField(
         max_length=255,
         blank=True,

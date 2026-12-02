@@ -62,7 +62,8 @@ export function buildManagerFormData(
 
 export async function createAdminManager(formData: FormData): Promise<AdminManagerListItem> {
   const { data } = await apiClient.post<AdminManagerListItem>('/admin/managers/create/', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
+    // false: axios ставит multipart boundary сам (как adminStores / pageGallery).
+    headers: { 'Content-Type': false as unknown as string },
   });
   return data;
 }
@@ -72,7 +73,7 @@ export async function updateAdminManager(
   formData: FormData
 ): Promise<AdminManagerListItem> {
   const { data } = await apiClient.patch<AdminManagerListItem>(`/admin/managers/${id}/`, formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
+    headers: { 'Content-Type': false as unknown as string },
   });
   return data;
 }

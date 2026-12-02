@@ -83,6 +83,8 @@ export interface Product {
   colors?: ProductListColor[];
   discount_percent?: number;
   is_featured?: boolean;
+  show_in_popular_now?: boolean;
+  show_in_todays_products?: boolean;
   /** Дата создания (список товаров) — для бейджа «Новинка» */
   created_at?: string;
   updated_at?: string;

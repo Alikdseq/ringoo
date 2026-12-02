@@ -68,9 +68,11 @@ TODAYS_MIN_PRODUCTS = 3
 
 POPULAR_LIMIT = 3
 TODAYS_LIMIT = 4
+MIN_COLLECTION = 3
+MAX_COLLECTION = 12
 
-CACHE_KEY_POPULAR = "catalog:home:popular_now:v1"
-CACHE_KEY_TODAYS = "catalog:home:todays:v1"
+CACHE_KEY_POPULAR = "catalog:home:popular_now:v2"
+CACHE_KEY_TODAYS = "catalog:home:todays:v2"
 CACHE_TTL = 60 * 10
 
 # Бакеты дедупа (секунды).
@@ -222,56 +224,42 @@ def pick_appliance(exclude_ids: set | None = None):
     return None
 
 
-def fallback_popular_now() -> list:
-    picked = []
-    exclude: set[str] = set()
+def fallback_reserve_trio(*, exclude_ids: Iterable[str] | None = None, limit: int = MIN_COLLECTION) -> list:
+    """
+    Резерв: iPhone → Samsung → бытовая техника, затем любые витринные товары.
+    Стабилен в пределах сортировки каталога (не рандом на каждый запрос).
+    """
+    exclude: set[str] = set(exclude_ids or [])
+    picked: list = []
     for picker in (pick_newest_iphone, pick_newest_samsung, pick_appliance):
         product = picker(exclude)
         if product is None:
             continue
         picked.append(product)
         exclude.add(str(product.id))
-    if len(picked) < POPULAR_LIMIT:
-        for p in _visible_products_qs().order_by("-created_at", "id")[:50]:
-            if str(p.id) in exclude:
-                continue
-            picked.append(p)
-            exclude.add(str(p.id))
-            if len(picked) >= POPULAR_LIMIT:
-                break
-    return picked[:POPULAR_LIMIT]
-
-
-def fallback_todays(*, exclude_ids: Iterable[str] | None = None) -> list:
-    """Резерв «Товары дня»: разнообразие категорий, без пересечения с popular fallback."""
-    exclude = set(exclude_ids or [])
-    diversify_markers = (
-        (("наушники", "3.1.наушники"), ("31", "headphones")),
-        (("smart часы", "3.3.smart", "умные часы"), ("33smart", "smartwatches")),
-        (("xiaomi",), ("xiaomi", "xiaomi-2")),
-        (("доп.аккумулятор", "power bank"), ("32", "powerbanks")),
-        (("ноутбук", "laptop"), ("laptop", "notebook")),
-    )
-    picked = []
-    for title_markers, slug_hints in diversify_markers:
-        for p in _visible_products_qs().order_by("-created_at", "id")[:600]:
-            if str(p.id) in exclude:
-                continue
-            if _product_in_branch(p, title_markers=title_markers, slug_hints=slug_hints):
-                picked.append(p)
-                exclude.add(str(p.id))
-                break
-        if len(picked) >= TODAYS_LIMIT:
-            break
-    if len(picked) < TODAYS_LIMIT:
+        if len(picked) >= limit:
+            return picked[:limit]
+    if len(picked) < limit:
         for p in _visible_products_qs().order_by("-is_featured", "-created_at", "id")[:100]:
             if str(p.id) in exclude:
                 continue
             picked.append(p)
             exclude.add(str(p.id))
-            if len(picked) >= TODAYS_LIMIT:
+            if len(picked) >= limit:
                 break
-    return picked[:TODAYS_LIMIT]
+    return picked[:limit]
+
+
+def fallback_popular_now() -> list:
+    return fallback_reserve_trio(limit=POPULAR_LIMIT)
+
+
+def fallback_todays(*, exclude_ids: Iterable[str] | None = None) -> list:
+    """
+    Независимый резерв «Товары дня» (тот же trio: iPhone / Samsung / техника).
+    Пересечение с «Популярное сейчас» допускается — блоки независимы.
+    """
+    return fallback_reserve_trio(exclude_ids=exclude_ids, limit=TODAYS_LIMIT)
 
 
 def _scoring_events_qs(*, since):
@@ -327,66 +315,147 @@ def _products_by_ids(ids: list[UUID]) -> list:
     return [by_id[i] for i in ids if i in by_id]
 
 
+def _manual_products(flag_field: str) -> list:
+    return list(
+        _visible_products_qs()
+        .filter(**{flag_field: True})
+        .order_by("-updated_at", "id")[:MAX_COLLECTION]
+    )
+
+
+def _append_unique(out: list, seen: set[str], products: Iterable) -> int:
+    added = 0
+    for product in products:
+        sid = str(product.id)
+        if sid in seen:
+            continue
+        seen.add(sid)
+        out.append(product)
+        added += 1
+    return added
+
+
+def _build_home_collection(
+    *,
+    flag_field: str,
+    window: timedelta,
+    weights: dict[str, int],
+    min_events: int,
+    min_products: int,
+    soft_limit: int,
+) -> tuple[list, str]:
+    """
+    Три уровня: ручной выбор → аналитика → резерв (iPhone/Samsung/техника).
+    Ручные товары всегда первые и не вытесняются аналитикой.
+    """
+    seen: set[str] = set()
+    out: list = []
+    parts: list[str] = []
+
+    manual = _manual_products(flag_field)
+    if _append_unique(out, seen, manual):
+        parts.append("manual")
+
+    # Пустой блок → soft_limit; иначе минимум MIN_COLLECTION, ручной выбор не обрезаем.
+    fill_to = max(len(out), MIN_COLLECTION)
+    if not manual:
+        fill_to = max(fill_to, soft_limit)
+
+    if len(out) < fill_to and analytics_sufficient(
+        window=window, min_events=min_events, min_products=min_products
+    ):
+        score_limit = max(fill_to * 4, soft_limit * 4, 20)
+        scored_products = _products_by_ids(
+            _score_products(window=window, weights=weights, limit=score_limit)
+        )
+        before = len(out)
+        for product in scored_products:
+            if len(out) >= fill_to:
+                break
+            _append_unique(out, seen, [product])
+        if len(out) > before:
+            parts.append("analytics")
+
+    if len(out) < fill_to:
+        reserve = fallback_reserve_trio(exclude_ids=seen, limit=fill_to)
+        before = len(out)
+        for product in reserve:
+            if len(out) >= fill_to:
+                break
+            _append_unique(out, seen, [product])
+        if len(out) > before:
+            parts.append("fallback")
+
+    if not parts:
+        parts.append("fallback")
+
+    if len(out) > MAX_COLLECTION:
+        out = out[:MAX_COLLECTION]
+    return out, "+".join(parts)
+
+
+def _cached_collection(cache_key: str, builder) -> tuple[list, str]:
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict) and "ids" in cached and "mode" in cached:
+        try:
+            ids = [UUID(str(x)) for x in cached["ids"]]
+        except (TypeError, ValueError):
+            ids = []
+        products = _products_by_ids(ids)
+        if products or not cached["ids"]:
+            return products, str(cached["mode"])
+    products, mode = builder()
+    cache.set(
+        cache_key,
+        {"ids": [str(p.id) for p in products], "mode": mode},
+        CACHE_TTL,
+    )
+    return products, mode
+
+
 def get_popular_now_products(*, use_cache: bool = True) -> tuple[list, str]:
     """
-    Returns (products, mode) where mode is 'analytics' | 'fallback'.
+    Returns (products, mode).
+    mode: 'manual' | 'analytics' | 'fallback' | комбинации через '+'.
     """
+
+    def builder():
+        return _build_home_collection(
+            flag_field="show_in_popular_now",
+            window=POPULAR_WINDOW,
+            weights=POPULAR_WEIGHTS,
+            min_events=POPULAR_MIN_EVENTS,
+            min_products=POPULAR_MIN_PRODUCTS,
+            soft_limit=POPULAR_LIMIT,
+        )
+
     if use_cache:
-        cached = cache.get(CACHE_KEY_POPULAR)
-        if cached is not None:
-            return cached
-
-    if analytics_sufficient(
-        window=POPULAR_WINDOW,
-        min_events=POPULAR_MIN_EVENTS,
-        min_products=POPULAR_MIN_PRODUCTS,
-    ):
-        ids = _score_products(window=POPULAR_WINDOW, weights=POPULAR_WEIGHTS, limit=POPULAR_LIMIT)
-        products = _products_by_ids(ids)
-        if len(products) >= 1:
-            result = (products[:POPULAR_LIMIT], "analytics")
-            cache.set(CACHE_KEY_POPULAR, result, CACHE_TTL)
-            return result
-
-    products = fallback_popular_now()
-    result = (products, "fallback")
-    cache.set(CACHE_KEY_POPULAR, result, CACHE_TTL)
-    return result
+        return _cached_collection(CACHE_KEY_POPULAR, builder)
+    return builder()
 
 
 def get_todays_products(*, use_cache: bool = True) -> tuple[list, str]:
+    def builder():
+        return _build_home_collection(
+            flag_field="show_in_todays_products",
+            window=TODAYS_WINDOW,
+            weights=TODAYS_WEIGHTS,
+            min_events=TODAYS_MIN_EVENTS,
+            min_products=TODAYS_MIN_PRODUCTS,
+            soft_limit=TODAYS_LIMIT,
+        )
+
     if use_cache:
-        cached = cache.get(CACHE_KEY_TODAYS)
-        if cached is not None:
-            return cached
-
-    popular_products, popular_mode = get_popular_now_products(use_cache=use_cache)
-    popular_ids = {str(p.id) for p in popular_products}
-
-    if analytics_sufficient(
-        window=TODAYS_WINDOW,
-        min_events=TODAYS_MIN_EVENTS,
-        min_products=TODAYS_MIN_PRODUCTS,
-    ):
-        ids = _score_products(window=TODAYS_WINDOW, weights=TODAYS_WEIGHTS, limit=TODAYS_LIMIT)
-        products = _products_by_ids(ids)
-        # С аналитикой пересечения с «Популярное» допускаются.
-        if len(products) >= 1:
-            result = (products[:TODAYS_LIMIT], "analytics")
-            cache.set(CACHE_KEY_TODAYS, result, CACHE_TTL)
-            return result
-
-    # Резерв «Товары дня»: не пересекаем с текущим «Популярное сейчас».
-    # (При аналитическом режиме обоих блоков пересечения допустимы — сюда не заходим.)
-    products = fallback_todays(exclude_ids=popular_ids)
-    result = (products, "fallback")
-    cache.set(CACHE_KEY_TODAYS, result, CACHE_TTL)
-    return result
+        return _cached_collection(CACHE_KEY_TODAYS, builder)
+    return builder()
 
 
 def invalidate_home_collection_cache() -> None:
     cache.delete(CACHE_KEY_POPULAR)
     cache.delete(CACHE_KEY_TODAYS)
+    # Старые ключи v1 — на случай смешанного кэша после деплоя.
+    cache.delete("catalog:home:popular_now:v1")
+    cache.delete("catalog:home:todays:v1")
 
 
 def _session_rate_ok(session_key: str) -> bool:

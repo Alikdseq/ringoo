@@ -11,6 +11,8 @@ export interface AdminProductListItem {
   old_price: string | null;
   is_active: boolean;
   is_featured: boolean;
+  show_in_popular_now?: boolean;
+  show_in_todays_products?: boolean;
   brand: string | null;
   onec_code?: string | null;
   onec_type?: string | null;
@@ -40,6 +42,8 @@ export interface AdminProductPayload {
   short_description?: string | null;
   is_active?: boolean;
   is_featured?: boolean;
+  show_in_popular_now?: boolean;
+  show_in_todays_products?: boolean;
 }
 
 export interface AdminProductImage {

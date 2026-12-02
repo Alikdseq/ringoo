@@ -71,13 +71,18 @@ class CatalogAnalyticsTests(TestCase):
         self.assertIn(str(self.appliance.id), ids)
         self.assertEqual(len(products), 3)
 
-    def test_fallback_todays_excludes_popular(self):
+    def test_fallback_todays_independent_reserve(self):
+        """Резерв «Товары дня» независим: тот же trio, пересечение с popular допускается."""
         popular = fallback_popular_now()
+        todays = fallback_todays()
+        self.assertGreaterEqual(len(popular), 1)
+        self.assertGreaterEqual(len(todays), 1)
+        self.assertIn(str(self.iphone.id), {str(p.id) for p in todays})
+        # При exclude резерв всё равно добирает другие товары.
         exclude = {str(p.id) for p in popular}
-        todays = fallback_todays(exclude_ids=exclude)
-        todays_ids = {str(p.id) for p in todays}
-        self.assertTrue(todays_ids.isdisjoint(exclude))
-        self.assertIn(str(self.headphone.id), todays_ids)
+        todays_excl = fallback_todays(exclude_ids=exclude)
+        self.assertTrue({str(p.id) for p in todays_excl}.isdisjoint(exclude))
+        self.assertGreaterEqual(len(todays_excl), 1)
 
     def test_event_dedupe_same_session_bucket(self):
         ok1 = record_event(
@@ -142,16 +147,20 @@ class CatalogAnalyticsTests(TestCase):
             )
         invalidate_home_collection_cache()
         products, mode = get_popular_now_products(use_cache=False)
-        self.assertEqual(mode, "analytics")
+        self.assertIn("analytics", mode)
         self.assertGreaterEqual(len(products), 1)
 
-    def test_todays_fallback_no_overlap_with_popular_fallback(self):
+    def test_todays_and_popular_fallback_never_empty(self):
         invalidate_home_collection_cache()
         popular, pmode = get_popular_now_products(use_cache=False)
         todays, tmode = get_todays_products(use_cache=False)
         self.assertEqual(pmode, "fallback")
         self.assertEqual(tmode, "fallback")
-        self.assertTrue({str(p.id) for p in popular}.isdisjoint({str(p.id) for p in todays}))
+        self.assertGreaterEqual(len(popular), 3)
+        self.assertGreaterEqual(len(todays), 3)
+        # Независимые блоки: пересечение резервов допускается.
+        self.assertIn(str(self.iphone.id), {str(p.id) for p in popular})
+        self.assertIn(str(self.iphone.id), {str(p.id) for p in todays})
 
     def test_home_endpoints(self):
         popular_url = reverse("api_v1:products:home-popular-now")
@@ -192,11 +201,33 @@ class CatalogAnalyticsTests(TestCase):
         invalidate_home_collection_cache()
         popular, pmode = get_popular_now_products(use_cache=False)
         todays, tmode = get_todays_products(use_cache=False)
-        self.assertEqual(pmode, "analytics")
-        self.assertEqual(tmode, "analytics")
+        self.assertIn("analytics", pmode)
+        self.assertIn("analytics", tmode)
         # Пересечение не запрещаем (может быть пустым — тоже ок).
         self.assertGreaterEqual(len(popular), 1)
         self.assertGreaterEqual(len(todays), 1)
+
+    def test_manual_pins_take_priority(self):
+        self.headphone.show_in_popular_now = True
+        self.headphone.save(update_fields=["show_in_popular_now"])
+        invalidate_home_collection_cache()
+        products, mode = get_popular_now_products(use_cache=False)
+        self.assertIn("manual", mode)
+        self.assertEqual(str(products[0].id), str(self.headphone.id))
+        self.assertGreaterEqual(len(products), 3)
+
+    def test_manual_both_blocks_independent(self):
+        self.iphone.show_in_popular_now = True
+        self.iphone.save(update_fields=["show_in_popular_now"])
+        self.samsung.show_in_todays_products = True
+        self.samsung.save(update_fields=["show_in_todays_products"])
+        invalidate_home_collection_cache()
+        popular, pmode = get_popular_now_products(use_cache=False)
+        todays, tmode = get_todays_products(use_cache=False)
+        self.assertEqual(str(popular[0].id), str(self.iphone.id))
+        self.assertEqual(str(todays[0].id), str(self.samsung.id))
+        self.assertIn("manual", pmode)
+        self.assertIn("manual", tmode)
 
 
 class PurchaseAnalyticsTests(TestCase):

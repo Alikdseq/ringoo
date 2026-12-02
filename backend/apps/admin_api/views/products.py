@@ -60,6 +60,8 @@ class ProductAdminListSerializer(serializers.ModelSerializer):
             "old_price",
             "is_active",
             "is_featured",
+            "show_in_popular_now",
+            "show_in_todays_products",
             "brand",
             "onec_code",
             "onec_type",
@@ -111,6 +113,8 @@ class ProductAdminUpdateSerializer(serializers.ModelSerializer):
             "meta_description",
             "is_active",
             "is_featured",
+            "show_in_popular_now",
+            "show_in_todays_products",
             "onec_code",
             "onec_type",
         )
@@ -172,6 +176,8 @@ class ProductAdminCreateSerializer(serializers.ModelSerializer):
             "meta_description",
             "is_active",
             "is_featured",
+            "show_in_popular_now",
+            "show_in_todays_products",
         )
 
     def create(self, validated_data):
@@ -266,6 +272,9 @@ class ProductAdminUpdateView(UpdateAPIView):
 
     def perform_update(self, serializer):
         instance = serializer.save()
+        from apps.products.catalog_analytics import invalidate_home_collection_cache
+
+        invalidate_home_collection_cache()
         log_admin_action(
             self.request,
             action="product_update",
@@ -329,6 +338,20 @@ class ProductAdminCreateView(CreateAPIView):
     queryset = Product.objects.all()
     serializer_class = ProductAdminCreateSerializer
 
+    def perform_create(self, serializer):
+        instance = serializer.save()
+        from apps.products.catalog_analytics import invalidate_home_collection_cache
+
+        invalidate_home_collection_cache()
+        log_admin_action(
+            self.request,
+            action="product_create",
+            model_name="products.Product",
+            object_id=str(instance.pk),
+            object_repr=instance.title or str(instance.pk),
+            changes=serializer.validated_data,
+        )
+
 
 class ProductAdminBulkSetActiveView(APIView):
     """
@@ -357,7 +380,20 @@ class ProductAdminBulkSetActiveView(APIView):
             is_active if isinstance(is_active, bool) else str(is_active).strip().lower() in {"true", "1", "yes"}
         )
 
-        updated = Product.objects.filter(id__in=product_ids).update(is_active=is_active_bool)
+        # Обновляем только те, у кого статус реально меняется — иначе не трогаем кэш подборок.
+        changing_ids = list(
+            Product.objects.filter(id__in=product_ids)
+            .exclude(is_active=is_active_bool)
+            .values_list("id", flat=True)
+        )
+        if not changing_ids:
+            return Response({"updated": 0})
+
+        updated = Product.objects.filter(id__in=changing_ids).update(is_active=is_active_bool)
+        if updated:
+            from apps.products.catalog_analytics import invalidate_home_collection_cache
+
+            invalidate_home_collection_cache()
         return Response({"updated": updated})
 
 

@@ -33,6 +33,8 @@ RINGOO_LOCAL_PRODUCT_FIELDS = frozenset(
         "meta_description",
         "is_active",
         "is_featured",
+        "show_in_popular_now",
+        "show_in_todays_products",
         "brand",
     }
 )

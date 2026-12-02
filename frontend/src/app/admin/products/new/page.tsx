@@ -22,6 +22,8 @@ const emptyForm: AdminProductPayload = {
   short_description: '',
   is_active: true,
   is_featured: false,
+  show_in_popular_now: false,
+  show_in_todays_products: false,
 };
 
 export default function AdminProductCreatePage() {
@@ -253,6 +255,30 @@ export default function AdminProductCreatePage() {
                 />
                 Рекомендованный
               </label>
+            </div>
+
+            <div className="rounded-lg border border-zinc-200 bg-zinc-50/80 p-3 sm:col-span-2">
+              <p className="mb-2 text-xs font-semibold text-zinc-700">
+                Отображение на главной странице
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:gap-6">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-600">
+                  <input
+                    type="checkbox"
+                    checked={form.show_in_popular_now ?? false}
+                    onChange={e => handleChange('show_in_popular_now', e.target.checked)}
+                  />
+                  Показывать в «Популярное сейчас»
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-600">
+                  <input
+                    type="checkbox"
+                    checked={form.show_in_todays_products ?? false}
+                    onChange={e => handleChange('show_in_todays_products', e.target.checked)}
+                  />
+                  Показывать в «Товары дня»
+                </label>
+              </div>
             </div>
           </div>
 

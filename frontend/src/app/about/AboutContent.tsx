@@ -117,8 +117,10 @@ function ManagerCard({ manager }: { manager: Manager }) {
   const photoUrl = getManagerPhotoUrl(manager);
   const count = Number(manager.ratings_count ?? 0);
   const hasRating = count > 0 && manager.average_rating != null;
-  const avg = hasRating ? Number(manager.average_rating) : 0;
-  const isExpert = hasRating && avg >= 4.9 && count >= 50;
+  const avg = hasRating ? Number(manager.average_rating) : null;
+  const avgLabel =
+    avg != null && Number.isFinite(avg) ? avg.toFixed(1).replace('.', ',') : null;
+  const isExpert = hasRating && avg != null && avg >= 4.9 && count >= 50;
 
   return (
     <Card className="relative overflow-hidden rounded-3xl border border-border bg-white p-5 transition-transform duration-200 hover:scale-[1.02]">
@@ -165,13 +167,18 @@ function ManagerCard({ manager }: { manager: Manager }) {
             {hasRating ? (
               <>
                 <StarRating value={avg} />
-                <span className="font-semibold text-foreground">{avg.toFixed(1)}</span>
+                <span className="font-semibold text-foreground">{avgLabel}</span>
                 <span className="text-foreground-muted">
-                  ({count} {formatCountRu(count, 'отзыв', 'отзыва', 'отзывов')})
+                  {count} {formatCountRu(count, 'оценка', 'оценки', 'оценок')}
                 </span>
               </>
             ) : (
-              <span className="text-foreground-muted">Пока нет оценок</span>
+              <>
+                <span className="text-foreground-muted">Пока нет оценок</span>
+                <span className="text-foreground-muted">
+                  0 {formatCountRu(0, 'оценка', 'оценки', 'оценок')}
+                </span>
+              </>
             )}
           </div>
           <p className="mt-2 flex items-center gap-2 text-sm text-foreground-muted">
