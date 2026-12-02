@@ -7,6 +7,7 @@ import {
   removeCartItem,
   updateCartItem,
 } from '@/lib/api/services/cart.service';
+import { trackCatalogEvent } from '@/lib/api/services/analytics.service';
 
 /** Ключ запроса корзины. После успешного входа вызвать queryClient.invalidateQueries({ queryKey: CART_QUERY_KEY }). */
 export const CART_QUERY_KEY = ['cart'] as const;
@@ -38,8 +39,9 @@ export function useAddToCart() {
       storeId?: string;
       colorId?: string;
     }) => addToCart(productId, quantity, storeId, colorId),
-    onSuccess: cart => {
+    onSuccess: (cart, variables) => {
       queryClient.setQueryData(CART_QUERY_KEY, cart);
+      void trackCatalogEvent('cart_add', variables.productId);
     },
     onError: () => {
       queryClient.invalidateQueries({ queryKey: CART_QUERY_KEY });

@@ -18,7 +18,6 @@ const emptyForm: AdminProductPayload = {
   price: '',
   old_price: '',
   sku: '',
-  brand: '',
   description: '',
   short_description: '',
   is_active: true,
@@ -70,7 +69,6 @@ export default function AdminProductCreatePage() {
       price: form.price || '0',
       old_price: form.old_price || null,
       sku: form.sku || null,
-      brand: form.brand || null,
       short_description: form.short_description || '',
       description: form.description || '',
     });
@@ -207,16 +205,6 @@ export default function AdminProductCreatePage() {
                 type="text"
                 value={form.sku ?? ''}
                 onChange={e => handleChange('sku', e.target.value)}
-                className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-xs font-medium text-zinc-500">Бренд</label>
-              <input
-                type="text"
-                value={form.brand ?? ''}
-                onChange={e => handleChange('brand', e.target.value)}
                 className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
               />
             </div>

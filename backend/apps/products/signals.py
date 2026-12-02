@@ -22,10 +22,35 @@ def _invalidate_categories_list_cache(**kwargs):
         pass
 
 
+def _on_order_saved_revoke_refunded_purchases(sender, instance, **kwargs):
+    """
+    Аналитика каталога: при payment_status=refunded убираем purchase-события.
+    Не вмешивается в платежи/возвраты — только CatalogEvent.
+    """
+    from apps.orders.models import Order
+
+    if getattr(instance, "payment_status", None) != Order.PAYMENT_STATUS_REFUNDED:
+        return
+    try:
+        from apps.products.catalog_analytics import revoke_purchase_events_for_order
+
+        revoke_purchase_events_for_order(instance)
+    except Exception:
+        # аналитика не должна ломать сохранение заказа
+        pass
+
+
 def _connect_cache_invalidation():
+    from apps.orders.models import Order
     from apps.stores.models import Stock
 
     from .models import Category, Product, ProductColor, ProductImage  # noqa: I001
+
+    post_save.connect(
+        _on_order_saved_revoke_refunded_purchases,
+        sender=Order,
+        dispatch_uid="products.analytics.revoke_purchase_on_refund",
+    )
 
     for signal in (post_save, post_delete):
         signal.connect(

@@ -30,6 +30,7 @@ import { catalogCardImageClassName } from '@/lib/product-image-boost';
 import { resolveProductDisplayPrice } from '@/lib/product-pricing';
 import { DualPrice } from '@/components/features/products/DualPrice';
 import { dedupeById } from '@/lib/dedupe-by-id';
+import { trackCatalogEvent } from '@/lib/api/services/analytics.service';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Navigation, Pagination } from 'swiper/modules';
 
@@ -108,6 +109,9 @@ export function ProductCard({
   );
 
   const productHref = `/products/${product.slug}`;
+  const trackClick = () => {
+    void trackCatalogEvent('click', product.id);
+  };
 
   type CardSlide = { id: string; src: string; alt: string };
 
@@ -255,6 +259,7 @@ export function ProductCard({
                       href={productHref}
                       className="relative block h-full w-full"
                       draggable={false}
+                      onClick={trackClick}
                     >
                       <span className="relative block aspect-square w-full">
                         <Image
@@ -280,6 +285,7 @@ export function ProductCard({
                 href={productHref}
                 className="relative block h-full w-full"
                 draggable={false}
+                onClick={trackClick}
               >
                 <span className="relative block aspect-square w-full">
                   <Image
@@ -305,7 +311,7 @@ export function ProductCard({
           </div>
         </div>
 
-        <Link href={productHref} className="flex flex-1 flex-col">
+        <Link href={productHref} className="flex flex-1 flex-col" onClick={trackClick}>
           <div
             className="space-y-2 px-4 pt-3 md:px-6"
             onClick={e => e.preventDefault()}

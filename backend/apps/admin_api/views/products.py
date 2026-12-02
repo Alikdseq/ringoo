@@ -114,7 +114,8 @@ class ProductAdminUpdateSerializer(serializers.ModelSerializer):
             "onec_code",
             "onec_type",
         )
-        read_only_fields = ("onec_code", "onec_type")
+        # Бренд не редактируется в карточке админки (каталог №42 / блок 9.3).
+        read_only_fields = ("onec_code", "onec_type", "brand")
 
     def validate(self, attrs):
         from apps.products.onec_protection import (

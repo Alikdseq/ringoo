@@ -78,6 +78,13 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
   }, [product.id, colorGroups, product.images]);
 
   useEffect(() => {
+    void import('@/lib/api/services/analytics.service').then(({ trackCatalogEvent }) => {
+      void trackCatalogEvent('card', product.id);
+      void trackCatalogEvent('view', product.id);
+    });
+  }, [product.id]);
+
+  useEffect(() => {
     const group = colorGroups.find(g => g.key === selectedGroupKey);
     setSelectedColorId(group?.colorIds[0] ?? null);
   }, [selectedGroupKey, colorGroups]);
@@ -104,6 +111,9 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
       addToCart(product.id, quantity, selectedStoreId ?? undefined, selectedColorId ?? undefined),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['cart'] });
+      void import('@/lib/api/services/analytics.service').then(({ trackCatalogEvent }) => {
+        void trackCatalogEvent('cart_add', product.id);
+      });
     },
   });
 

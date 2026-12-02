@@ -371,3 +371,69 @@ class ProductDetailView(RetrieveAPIView):
         response = super().retrieve(request, *args, **kwargs)
         cache.set(cache_key, response.data, timeout=timeout)
         return apply_public_cache_headers(response, no_store=True)
+
+
+class CatalogEventTrackView(APIView):
+    """POST /api/v1/products/analytics/events/ — регистрация события каталога."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [AnonReadRateThrottle, UserReadRateThrottle]
+
+    def post(self, request, *args, **kwargs):
+        from apps.products.catalog_analytics import (
+            EVENT_CARD,
+            EVENT_CART,
+            EVENT_CLICK,
+            EVENT_VIEW,
+            record_event,
+        )
+
+        allowed = {EVENT_VIEW, EVENT_CLICK, EVENT_CARD, EVENT_CART}
+        event_type = str(request.data.get("event_type") or "").strip()
+        product_id = request.data.get("product_id")
+        session_key = str(request.data.get("session_key") or "")[:64]
+        if event_type not in allowed or not product_id:
+            return Response(
+                {"detail": "event_type и product_id обязательны."},
+                status=400,
+            )
+        # order/purchase только с бэкенда.
+        created = record_event(
+            product_id=product_id,
+            event_type=event_type,
+            session_key=session_key,
+            user=request.user if getattr(request.user, "is_authenticated", False) else None,
+        )
+        return Response({"recorded": created}, status=201 if created else 200)
+
+
+class HomePopularNowView(APIView):
+    """GET /api/v1/products/home/popular-now/ — ровно до 3 карточек."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [AnonReadRateThrottle, UserReadRateThrottle]
+
+    def get(self, request, *args, **kwargs):
+        from apps.products.catalog_analytics import get_popular_now_products
+
+        products, mode = get_popular_now_products()
+        data = ProductListSerializer(products, many=True, context={"request": request}).data
+        return apply_public_cache_headers(
+            Response({"results": data, "mode": mode, "count": len(data)})
+        )
+
+
+class HomeTodaysProductsView(APIView):
+    """GET /api/v1/products/home/todays/ — подборка «Товары дня»."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [AnonReadRateThrottle, UserReadRateThrottle]
+
+    def get(self, request, *args, **kwargs):
+        from apps.products.catalog_analytics import get_todays_products
+
+        products, mode = get_todays_products()
+        data = ProductListSerializer(products, many=True, context={"request": request}).data
+        return apply_public_cache_headers(
+            Response({"results": data, "mode": mode, "count": len(data)})
+        )

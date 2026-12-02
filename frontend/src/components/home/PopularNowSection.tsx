@@ -1,66 +1,36 @@
 ﻿'use client';
 
-import { useMemo } from 'react';
 import Link from 'next/link';
-import { useQueries } from '@tanstack/react-query';
-import type { PaginatedResponse, Product } from '@/types';
-import { getProducts, type ProductFilters } from '@/lib/api/services/products.service';
+import { useQuery } from '@tanstack/react-query';
+import type { Product } from '@/types';
+import {
+  getPopularNow,
+  type HomeCollectionResponse,
+} from '@/lib/api/services/analytics.service';
 import { getFriendlyErrorMessage } from '@/lib/errors';
 import { ProductCard } from '@/components/features/products/ProductCard';
 import { Button } from '@/components/ui/Button';
-import { dedupeById } from '@/lib/dedupe-by-id';
 import {
   HOME_SECTION_CLASS,
   HOME_SECTION_INNER_CLASS,
   PRODUCT_CARD_GRID_CLASS,
 } from '@/lib/theme/spacing';
 
-const NEWEST_FILTERS: ProductFilters = {
-  page_size: 3,
-  page: 1,
-  ordering: 'created_at',
-};
-
 interface PopularNowSectionProps {
-  initialSamsung?: PaginatedResponse<Product>;
-  initialIphone?: PaginatedResponse<Product>;
+  initialCollection?: HomeCollectionResponse;
 }
 
-export function PopularNowSection({ initialSamsung, initialIphone }: PopularNowSectionProps) {
-  const results = useQueries({
-    queries: [
-      {
-        queryKey: ['products', 'home', 'popular-now', 'samsung', NEWEST_FILTERS],
-        queryFn: () => getProducts({ ...NEWEST_FILTERS, category: 'samsung' }),
-        initialData: initialSamsung,
-        staleTime: 60 * 1000,
-      },
-      {
-        queryKey: ['products', 'home', 'popular-now', 'iphone', NEWEST_FILTERS],
-        queryFn: () => getProducts({ ...NEWEST_FILTERS, category: 'iphone' }),
-        initialData: initialIphone,
-        staleTime: 60 * 1000,
-      },
-    ],
+export function PopularNowSection({ initialCollection }: PopularNowSectionProps) {
+  const query = useQuery({
+    queryKey: ['products', 'home', 'popular-now'],
+    queryFn: getPopularNow,
+    initialData: initialCollection,
+    staleTime: 60 * 1000,
   });
 
-  const [samsungQ, iphoneQ] = results;
-
-  const products = useMemo(() => {
-    const s = samsungQ.data?.results ?? [];
-    const i = iphoneQ.data?.results ?? [];
-    const out: Product[] = [];
-    for (let k = 0; k < 3; k++) {
-      if (s[k]) out.push(s[k]!);
-      if (i[k]) out.push(i[k]!);
-    }
-    // На главной показываем ровно три карточки, порядок подбора сохраняем.
-    return dedupeById(out).slice(0, 3);
-  }, [samsungQ.data, iphoneQ.data]);
-
-  const isLoading = results.some(r => r.isPending);
-  const error = results.find(r => r.isError)?.error;
-  const errorText = error ? getFriendlyErrorMessage(error) : null;
+  const products: Product[] = (query.data?.results ?? []).slice(0, 3);
+  const isLoading = query.isPending && !initialCollection;
+  const errorText = query.isError ? getFriendlyErrorMessage(query.error) : null;
 
   return (
     <section className={HOME_SECTION_CLASS}>
@@ -71,7 +41,7 @@ export function PopularNowSection({ initialSamsung, initialIphone }: PopularNowS
               Популярное сейчас
             </h2>
             <p className="mt-2 text-base text-foreground-muted sm:text-lg">
-              Новинки Samsung и iPhone из каталога.
+              Подборка по реальному интересу покупателей.
             </p>
           </div>
           <Link
@@ -101,7 +71,7 @@ export function PopularNowSection({ initialSamsung, initialIphone }: PopularNowS
           </div>
         ) : (
           <div className={PRODUCT_CARD_GRID_CLASS}>
-            {products.map((product, index) => (
+            {products.map(product => (
               <ProductCard key={product.id} product={product} enableTilt className="h-full" />
             ))}
           </div>

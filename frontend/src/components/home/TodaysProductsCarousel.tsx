@@ -1,15 +1,17 @@
 ﻿'use client';
 
-import { useMemo, useRef } from 'react';
+import { useRef } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import type { PaginatedResponse, Product } from '@/types';
-import { getProducts } from '@/lib/api/services/products.service';
+import type { Product } from '@/types';
+import {
+  getTodaysProducts,
+  type HomeCollectionResponse,
+} from '@/lib/api/services/analytics.service';
 import { getFriendlyErrorMessage } from '@/lib/errors';
 import { ProductCard } from '@/components/features/products/ProductCard';
 import { Ringik, useRingikIntersectionTrigger } from '@/components/ringik/Ringik';
 import { useHomePageCopy } from '@/lib/locales/useHomePageCopy';
-import { dedupeById } from '@/lib/dedupe-by-id';
 import { cn } from '@/lib/theme/utils';
 import {
   HOME_SECTION_CLASS,
@@ -17,8 +19,7 @@ import {
   PRODUCT_CARD_GRID_CLASS,
 } from '@/lib/theme/spacing';
 
-const MOBILE_IPHONE_COUNT = 3;
-const MOBILE_SAMSUNG_COUNT = 1;
+const DISPLAY_LIMIT = 4;
 
 function ProductCardSkeleton() {
   return (
@@ -35,19 +36,11 @@ function ProductCardSkeleton() {
   );
 }
 
-function pickProducts(results: Product[] | undefined, count: number): Product[] {
-  return (results ?? []).slice(0, count);
-}
-
 interface TodaysProductsCarouselProps {
-  initialIphone?: PaginatedResponse<Product>;
-  initialAndroid?: PaginatedResponse<Product>;
+  initialCollection?: HomeCollectionResponse;
 }
 
-export function TodaysProductsCarousel({
-  initialIphone,
-  initialAndroid,
-}: TodaysProductsCarouselProps) {
+export function TodaysProductsCarousel({ initialCollection }: TodaysProductsCarouselProps) {
   const home = useHomePageCopy();
   const sectionRef = useRef<HTMLElement>(null);
   const ringik = useRingikIntersectionTrigger(sectionRef, 'home_todays_waving_v2', {
@@ -56,49 +49,16 @@ export function TodaysProductsCarousel({
     threshold: 0.35,
   });
 
-  const iphoneQuery = useQuery({
-    queryKey: ['products', 'home', 'today', 'iphone'],
-    queryFn: () =>
-      getProducts({ category: 'iphone', page_size: 8, ordering: 'created_at', page: 1 }),
-    initialData: initialIphone,
+  const query = useQuery({
+    queryKey: ['products', 'home', 'todays'],
+    queryFn: getTodaysProducts,
+    initialData: initialCollection,
     staleTime: 60 * 1000,
   });
 
-  const samsungQuery = useQuery({
-    queryKey: ['products', 'home', 'today', 'android'],
-    queryFn: () =>
-      getProducts({ category: 'android', page_size: 8, ordering: 'created_at', page: 1 }),
-    initialData: initialAndroid,
-    staleTime: 60 * 1000,
-  });
-
-  const mobileTotal = MOBILE_IPHONE_COUNT + MOBILE_SAMSUNG_COUNT;
-
-  const products: Product[] = useMemo(() => {
-    const iphones = pickProducts(iphoneQuery.data?.results, MOBILE_IPHONE_COUNT);
-    const samsung = pickProducts(samsungQuery.data?.results, MOBILE_SAMSUNG_COUNT);
-    let mixed = [...iphones, ...samsung];
-
-    if (mixed.length < mobileTotal) {
-      const seen = new Set(mixed.map(p => p.id));
-      const fallback = [
-        ...(iphoneQuery.data?.results ?? []),
-        ...(samsungQuery.data?.results ?? []),
-      ].filter(p => !seen.has(p.id));
-      while (mixed.length < mobileTotal && fallback.length > 0) {
-        const next = fallback.shift();
-        if (next) mixed.push(next);
-      }
-    }
-
-    if (mixed.length === 0) return [];
-    return dedupeById(mixed).slice(0, mobileTotal);
-  }, [iphoneQuery.data, samsungQuery.data]);
-
-  const isLoading = iphoneQuery.isLoading || samsungQuery.isLoading;
-  const isError = iphoneQuery.isError || samsungQuery.isError;
-  const error = iphoneQuery.error ?? samsungQuery.error;
-  const errorText = isError ? getFriendlyErrorMessage(error) : null;
+  const products: Product[] = (query.data?.results ?? []).slice(0, DISPLAY_LIMIT);
+  const isLoading = query.isPending && !initialCollection;
+  const errorText = query.isError ? getFriendlyErrorMessage(query.error) : null;
 
   return (
     <section ref={sectionRef} className={cn('relative', HOME_SECTION_CLASS)}>
@@ -122,7 +82,7 @@ export function TodaysProductsCarousel({
 
         {isLoading ? (
           <div className={PRODUCT_CARD_GRID_CLASS}>
-            {Array.from({ length: mobileTotal }).map((_, i) => (
+            {Array.from({ length: DISPLAY_LIMIT }).map((_, i) => (
               <ProductCardSkeleton key={i} />
             ))}
           </div>
@@ -141,7 +101,7 @@ export function TodaysProductsCarousel({
                 key={product.id}
                 product={product}
                 enableTilt
-                className={index === mobileTotal - 1 ? 'h-full lg:hidden' : 'h-full'}
+                className={index === DISPLAY_LIMIT - 1 ? 'h-full lg:hidden' : 'h-full'}
               />
             ))}
           </div>

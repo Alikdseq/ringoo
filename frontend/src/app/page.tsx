@@ -9,7 +9,10 @@ import { NearbyStoresSection } from '@/components/home/NearbyStoresSection';
 import { PopularNowSection } from '@/components/home/PopularNowSection';
 import { JsonLd, buildPageMetadata, organizationJsonLd, webSiteJsonLd } from '@/lib/seo';
 import { SEO_GEO_CITY } from '@/lib/seo/constants';
-import { fetchProductsServer } from '@/lib/api/services/products.service';
+import {
+  fetchPopularNowServer,
+  fetchTodaysProductsServer,
+} from '@/lib/api/services/analytics.service';
 
 const VideoReviewsSection = dynamic(
   () =>
@@ -50,24 +53,11 @@ export const metadata: Metadata = buildPageMetadata({
   path: '/',
 });
 
-const HOME_PRODUCT_FILTERS = {
-  page_size: 8,
-  page: 1,
-  ordering: 'created_at' as const,
-};
-
 export default async function Home() {
-  // Два целевых запроса; общий fallback — только если одна из категорий пуста.
-  const [samsungPage, iphonePage] = await Promise.all([
-    fetchProductsServer({ ...HOME_PRODUCT_FILTERS, category: 'samsung' }),
-    fetchProductsServer({ ...HOME_PRODUCT_FILTERS, category: 'iphone' }),
+  const [popularNow, todays] = await Promise.all([
+    fetchPopularNowServer(),
+    fetchTodaysProductsServer(),
   ]);
-  const needFallback =
-    samsungPage.results.length === 0 || iphonePage.results.length === 0;
-  const allPage = needFallback ? await fetchProductsServer(HOME_PRODUCT_FILTERS) : null;
-  const androidPage =
-    samsungPage.results.length > 0 ? samsungPage : (allPage ?? samsungPage);
-  const applePage = iphonePage.results.length > 0 ? iphonePage : (allPage ?? iphonePage);
 
   return (
     <>
@@ -75,10 +65,10 @@ export default async function Home() {
       <HomeSvoiDialogueGate />
       <HeroWithCategories />
       <PromoFomoCarousel />
-      <TodaysProductsCarousel initialIphone={applePage} initialAndroid={androidPage} />
+      <TodaysProductsCarousel initialCollection={todays} />
       <InstallmentZeroSection />
       <NearbyStoresSection />
-      <PopularNowSection initialSamsung={androidPage} initialIphone={applePage} />
+      <PopularNowSection initialCollection={popularNow} />
       <VideoReviewsSection />
       <GiftTilesSection />
       <BenefitsSection />

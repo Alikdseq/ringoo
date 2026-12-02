@@ -441,5 +441,72 @@ post_save.connect(
     dispatch_uid="products.productimage.ensure_single_main",
 )
 
+class CatalogEvent(models.Model):
+    """Событие поведения покупателя в каталоге (блок 11)."""
+
+    EVENT_VIEW = "view"
+    EVENT_CLICK = "click"
+    EVENT_CARD = "card"
+    EVENT_CART = "cart_add"
+    EVENT_ORDER = "order"
+    EVENT_PURCHASE = "purchase"
+    EVENT_CHOICES = (
+        (EVENT_VIEW, "Просмотр"),
+        (EVENT_CLICK, "Клик"),
+        (EVENT_CARD, "Переход в карточку"),
+        (EVENT_CART, "В корзину"),
+        (EVENT_ORDER, "Заказ"),
+        (EVENT_PURCHASE, "Покупка"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="catalog_events",
+        verbose_name="Товар",
+    )
+    event_type = models.CharField(max_length=16, choices=EVENT_CHOICES, db_index=True)
+    session_key = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    user = models.ForeignKey(
+        "users.CustomUser",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="catalog_events",
+        verbose_name="Пользователь",
+    )
+    order = models.ForeignKey(
+        "orders.Order",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="catalog_events",
+        verbose_name="Заказ",
+    )
+    dedupe_key = models.CharField(max_length=160, blank=True, default="", db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name="Создано")
+
+    class Meta:
+        db_table = "products_catalogevent"
+        verbose_name = "Событие каталога"
+        verbose_name_plural = "События каталога"
+        indexes = [
+            models.Index(fields=["event_type", "created_at"]),
+            models.Index(fields=["product", "event_type", "created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["dedupe_key"],
+                condition=~models.Q(dedupe_key=""),
+                name="products_catalogevent_dedupe_uniq",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.event_type}:{self.product_id}"
+
+
 # Журнал синхронизации каталога 1С (см. sync_models.py).
 from .sync_models import OneCCatalogImportPlan, OneCCatalogSyncLog  # noqa: E402,F401

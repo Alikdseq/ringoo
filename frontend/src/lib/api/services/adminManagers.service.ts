@@ -53,7 +53,6 @@ export function buildManagerFormData(
   if (payload.job_title != null) fd.append('job_title', payload.job_title);
   if (payload.bio != null) fd.append('bio', payload.bio);
   if (payload.is_active != null) fd.append('is_active', String(payload.is_active));
-  if (payload.order != null) fd.append('order', String(payload.order));
   if (payload.photo_alt != null) fd.append('photo_alt', payload.photo_alt);
   if (payload.photo_2_alt != null) fd.append('photo_2_alt', payload.photo_2_alt);
   if (files?.photo) fd.append('photo', files.photo);

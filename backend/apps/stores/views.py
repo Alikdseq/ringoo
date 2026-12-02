@@ -33,6 +33,16 @@ def _manager_queryset_with_ratings():
     )
 
 
+def _manager_rating_order():
+    """Выше — выше рейтинг; без отзывов — ниже; при равенстве — стабильный порядок."""
+    return (
+        F("average_rating").desc(nulls_last=True),
+        F("ratings_count").desc(),
+        "name",
+        "id",
+    )
+
+
 class ManagerListView(ListAPIView):
     """
     Список менеджеров с магазином и рейтингом (GET /api/v1/stores/managers/).
@@ -44,9 +54,7 @@ class ManagerListView(ListAPIView):
     pagination_class = None
 
     def get_queryset(self):
-        return _manager_queryset_with_ratings().order_by(
-            "store__city", "store__name", "order", "name"
-        )
+        return _manager_queryset_with_ratings().order_by(*_manager_rating_order())
 
 
 class ManagerDetailBySlugView(RetrieveAPIView):
@@ -124,7 +132,7 @@ class StoreBySlugView(RetrieveAPIView):
     throttle_classes = [AnonReadRateThrottle, UserReadRateThrottle]
 
     def get_queryset(self):
-        managers_qs = _manager_queryset_with_ratings().order_by("order", "name")
+        managers_qs = _manager_queryset_with_ratings().order_by(*_manager_rating_order())
         return (
             _public_store_queryset()
             .prefetch_related(

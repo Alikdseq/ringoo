@@ -2,6 +2,7 @@
 Сериализаторы магазинов (задача 1.3.3).
 """
 
+from django.db.models import Avg, Count, F
 from rest_framework import serializers
 
 from apps.orders.models import ManagerRating
@@ -140,7 +141,19 @@ class StorePageSerializer(StoreSerializer):
     def get_managers(self, obj):
         managers = getattr(obj, "active_managers", None)
         if managers is None:
-            managers = obj.managers.filter(is_active=True).order_by("order", "name")
+            managers = (
+                obj.managers.filter(is_active=True)
+                .annotate(
+                    average_rating=Avg("ratings__rating"),
+                    ratings_count=Count("ratings"),
+                )
+                .order_by(
+                    F("average_rating").desc(nulls_last=True),
+                    F("ratings_count").desc(),
+                    "name",
+                    "id",
+                )
+            )
         return ManagerBriefSerializer(managers, many=True, context=self.context).data
 
 

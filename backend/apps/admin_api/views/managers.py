@@ -32,7 +32,8 @@ class ManagerAdminSerializer(serializers.ModelSerializer):
             "is_active",
             "order",
         )
-        read_only_fields = ("id", "store_name")
+        # Порядок на витрине считается по рейтингу отзывов (блок 10); вручную не задаём.
+        read_only_fields = ("id", "store_name", "order")
         extra_kwargs = {
             "slug": {"required": False, "allow_blank": True},
         }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Image from 'next/image';
 import { RefreshCw } from 'lucide-react';
 import {
@@ -62,7 +62,12 @@ function hoursFromUi(
 }
 
 export default function AdminStoresPage() {
+  const queryClient = useQueryClient();
   const formCardRef = useRef<HTMLDivElement | null>(null);
+  const invalidatePublicStores = () => {
+    void queryClient.invalidateQueries({ queryKey: ['stores'] });
+    void queryClient.invalidateQueries({ queryKey: ['managers'] });
+  };
   const emptyForm = (): AdminStorePayload => ({
     name: '',
     slug: '',
@@ -96,6 +101,7 @@ export default function AdminStoresPage() {
     mutationFn: (payload: AdminStorePayload) => createAdminStore(payload),
     onSuccess: () => {
       void refetch();
+      invalidatePublicStores();
       setForm(emptyForm());
       setEditingId(null);
       setScheduleDaily(true);
@@ -113,6 +119,7 @@ export default function AdminStoresPage() {
       updateAdminStore(variables.id, variables.payload),
     onSuccess: () => {
       void refetch();
+      invalidatePublicStores();
       setFormError('');
     },
     onError: () => setFormError('Не удалось сохранить изменения. Проверьте поля и попробуйте снова.'),
@@ -122,6 +129,7 @@ export default function AdminStoresPage() {
     mutationFn: (id: string) => deleteAdminStore(id),
     onSuccess: () => {
       void refetch();
+      invalidatePublicStores();
       setEditingId(null);
       setForm(emptyForm());
     },

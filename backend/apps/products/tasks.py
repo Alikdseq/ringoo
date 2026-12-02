@@ -59,3 +59,23 @@ def scheduled_onec_catalog_sync_task():
         "reason": "d2_plan_id_required",
         "note": "Automatic APPLY via Beat is disabled; use dry-run → plan_id → apply",
     }
+
+
+@shared_task
+def refresh_home_collections_task():
+    """Пересчёт и прогрев кэша подборок главной (блок 11)."""
+    from apps.products.catalog_analytics import (
+        get_popular_now_products,
+        get_todays_products,
+        invalidate_home_collection_cache,
+    )
+
+    invalidate_home_collection_cache()
+    popular, popular_mode = get_popular_now_products(use_cache=False)
+    todays, todays_mode = get_todays_products(use_cache=False)
+    return {
+        "popular_count": len(popular),
+        "popular_mode": popular_mode,
+        "todays_count": len(todays),
+        "todays_mode": todays_mode,
+    }

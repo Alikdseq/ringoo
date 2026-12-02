@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import {
   buildManagerFormData,
@@ -27,17 +27,22 @@ const emptyForm: AdminManagerForm = {
   bio: '',
   store: '',
   is_active: true,
-  order: 0,
   photo_alt: '',
   photo_2_alt: '',
 };
 
 export default function AdminManagersPage() {
+  const queryClient = useQueryClient();
   const [form, setForm] = useState<AdminManagerForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photo2File, setPhoto2File] = useState<File | null>(null);
   const [search, setSearch] = useState('');
+
+  const invalidatePublicManagers = () => {
+    void queryClient.invalidateQueries({ queryKey: ['managers'] });
+    void queryClient.invalidateQueries({ queryKey: ['stores'] });
+  };
 
   const { data: storesData } = useQuery({
     queryKey: ['admin', 'stores', 'list'],
@@ -64,6 +69,7 @@ export default function AdminManagersPage() {
       createAdminManager(buildManagerFormData(form, { photo: photoFile, photo_2: photo2File })),
     onSuccess: () => {
       void refetch();
+      invalidatePublicManagers();
       resetForm();
     },
   });
@@ -73,6 +79,7 @@ export default function AdminManagersPage() {
       updateAdminManager(id, buildManagerFormData(form, { photo: photoFile, photo_2: photo2File })),
     onSuccess: () => {
       void refetch();
+      invalidatePublicManagers();
       resetForm();
     },
   });
@@ -81,6 +88,7 @@ export default function AdminManagersPage() {
     mutationFn: (id: string) => deleteAdminManager(id),
     onSuccess: () => {
       void refetch();
+      invalidatePublicManagers();
       resetForm();
     },
   });
@@ -94,7 +102,6 @@ export default function AdminManagersPage() {
       bio: m.bio || '',
       store: m.store,
       is_active: m.is_active,
-      order: m.order,
       photo_alt: m.photo_alt || '',
       photo_2_alt: m.photo_2_alt || '',
     });
@@ -166,14 +173,6 @@ export default function AdminManagersPage() {
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-sm text-zinc-600">Порядок</label>
-            <Input
-              type="number"
-              value={form.order ?? 0}
-              onChange={e => setForm(f => ({ ...f, order: Number(e.target.value) }))}
-            />
           </div>
           <div className="flex items-center gap-2 sm:col-span-2">
             <input

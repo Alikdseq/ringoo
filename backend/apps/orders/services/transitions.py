@@ -117,6 +117,17 @@ def transition_order_status(
                     "order_completed_release" if closure_result == Order.CLOSURE_COMPLETED else "order_cancel_release"
                 ),
             )
+            # Идемпотентная дозапись purchase (UniqueConstraint по dedupe_key).
+            if closure_result == Order.CLOSURE_COMPLETED:
+                try:
+                    from apps.products.catalog_analytics import record_purchase_events
+
+                    record_purchase_events(locked)
+                except Exception:
+                    logger.exception(
+                        "catalog purchase analytics failed for order %s (idempotent)",
+                        locked.pk,
+                    )
         return locked
 
     if current == Order.STATUS_CLOSED and not allow_system_override:
@@ -169,5 +180,11 @@ def transition_order_status(
         from integrations.onec.orders import release_order_item_reservations
 
         release_order_item_reservations(locked, reason=reason or "order_completed_release")
+        try:
+            from apps.products.catalog_analytics import record_purchase_events
+
+            record_purchase_events(locked)
+        except Exception:
+            logger.exception("catalog purchase analytics failed for order %s", locked.pk)
 
     return locked

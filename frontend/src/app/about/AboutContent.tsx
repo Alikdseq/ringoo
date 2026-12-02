@@ -247,7 +247,7 @@ export function AboutContent() {
   const { data: managers = [], isLoading: managersLoading } = useQuery({
     queryKey: ['managers'],
     queryFn: getManagers,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 1000,
   });
 
   const { data: summary, isLoading: summaryLoading } = useQuery({

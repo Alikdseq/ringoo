@@ -33,15 +33,6 @@ export async function fetchManagerPhotoBySlug(slug: string): Promise<string | nu
   return urls[0] ?? null;
 }
 
-/** Имя в UI: две «л» в Эллина; полное ФИО для Джалилбека */
-const DISPLAY_NAME_FIX: Record<string, string> = {
-  'avakyan-ellina': 'Авакян Эллина',
-  'авакян-элина': 'Авакян Эллина',
-  'авакян-елина': 'Авакян Эллина',
-  dzhalilbek: 'Джалилов Джалилбек',
-  'джалилов-джалилбек': 'Джалилов Джалилбек',
-};
-
 /** manifest.json (латиница) ↔ slug из API (часто кириллица) */
 const MANIFEST_SLUG_ALIASES: Record<string, string[]> = {
   'avakyan-ellina': ['авакян-элина', 'авакян-елина'],
@@ -51,10 +42,8 @@ const MANIFEST_SLUG_ALIASES: Record<string, string[]> = {
   'джалилов-джалилбек': ['dzhalilbek'],
 };
 
+/** Имя менеджера всегда из API/БД (правки в админке должны сразу отражаться на сайте). */
 export function fixManagerDisplayName(manager: Manager): string {
-  if (manager.slug && DISPLAY_NAME_FIX[manager.slug]) {
-    return DISPLAY_NAME_FIX[manager.slug];
-  }
   return manager.name;
 }
 

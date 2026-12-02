@@ -332,6 +332,13 @@ class OrderListCreateView(APIView):
                 if cart and not is_online_payment:
                     cart.items.all().delete()
 
+                try:
+                    from apps.products.catalog_analytics import record_order_events
+
+                    record_order_events(order)
+                except Exception:
+                    logger.exception("catalog order analytics failed for order %s", order.pk)
+
                 logger.info(
                     "order_created order_id=%s payment_type=%s online=%s " "checkout_cart_id=%s items=%s",
                     order.pk,

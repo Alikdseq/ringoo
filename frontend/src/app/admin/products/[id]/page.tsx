@@ -158,7 +158,6 @@ export default function AdminProductEditPage() {
       slug: product.slug,
       sku: product.sku,
       category: product.category?.id ?? '',
-      brand: product.brand ?? '',
       price: product.price,
       old_price: product.old_price ?? '',
       description: product.description,
@@ -195,17 +194,17 @@ export default function AdminProductEditPage() {
       price: form.price || '0',
       old_price: form.old_price || null,
       sku: form.sku || null,
-      brand: form.brand || null,
       short_description: form.short_description || '',
       description: form.description || '',
     });
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    uploadImageMutation.mutate(file);
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
+    for (const file of files) {
+      uploadImageMutation.mutate(file);
+    }
   };
 
   const handleStockNumberChange = (
@@ -431,25 +430,45 @@ export default function AdminProductEditPage() {
         </form>
       </Card>
 
-      {/* Изображения */}
+      {/* Фотографии товара (витрина) */}
       <Card className="space-y-4 p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-zinc-900">Изображения</h2>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--color-brand)]">
-            <input type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
-            Добавить изображение
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-900">Фотографии товара</h2>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Эти изображения показываются на карточке товара на сайте.
+            </p>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-brand)] px-3 py-1.5 text-xs font-semibold text-[var(--color-brand)] hover:bg-[var(--color-brand-soft)]">
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              multiple
+              className="hidden"
+              onChange={handleImageUpload}
+              disabled={uploadImageMutation.isPending}
+            />
+            Добавить фото
           </label>
         </div>
 
         {uploadImageMutation.isPending && (
           <div className="flex items-center gap-2 text-xs text-zinc-500">
             <Spinner size="sm" />
-            <span>Загрузка изображения...</span>
+            <span>Загрузка фото...</span>
           </div>
+        )}
+        {uploadImageMutation.isError && (
+          <p className="text-xs text-red-600">Не удалось загрузить фото. Проверьте формат и размер файла.</p>
+        )}
+        {deleteImageMutation.isError && (
+          <p className="text-xs text-red-600">Не удалось удалить фото. Попробуйте ещё раз.</p>
         )}
 
         {productImages.length === 0 ? (
-          <div className="text-sm text-zinc-500">Изображения ещё не загружены.</div>
+          <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50 px-4 py-8 text-center text-sm text-zinc-500">
+            У этого товара пока нет фотографий. Нажмите «Добавить фото».
+          </div>
         ) : (
           <div className="grid gap-3 sm:grid-cols-3 md:grid-cols-4">
             {productImages.map(img => (
@@ -457,13 +476,25 @@ export default function AdminProductEditPage() {
                 key={img.id}
                 className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-2"
               >
-                <div className="aspect-square overflow-hidden rounded-md bg-zinc-100">
+                <div className="relative aspect-square overflow-hidden rounded-md bg-zinc-100">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={img.image}
-                    alt={img.alt_text ?? ''}
+                    src={img.image || ''}
+                    alt={img.alt_text ?? product.title}
                     className="h-full w-full object-cover"
+                    onError={e => {
+                      const el = e.currentTarget;
+                      el.style.display = 'none';
+                      const fallback = el.nextElementSibling;
+                      if (fallback instanceof HTMLElement) fallback.hidden = false;
+                    }}
                   />
+                  <div
+                    hidden
+                    className="absolute inset-0 flex items-center justify-center bg-zinc-100 px-2 text-center text-xs text-zinc-500"
+                  >
+                    Не удалось загрузить изображение
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-zinc-500">
@@ -475,6 +506,7 @@ export default function AdminProductEditPage() {
                         type="button"
                         size="sm"
                         variant="outline"
+                        disabled={updateImageMutation.isPending}
                         onClick={() =>
                           updateImageMutation.mutate({
                             id: img.id,
@@ -489,6 +521,7 @@ export default function AdminProductEditPage() {
                       type="button"
                       size="sm"
                       variant="ghost"
+                      disabled={deleteImageMutation.isPending}
                       onClick={() => deleteImageMutation.mutate(img.id)}
                     >
                       Удалить

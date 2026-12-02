@@ -30,6 +30,21 @@ urlpatterns = [
         name="product-autocomplete",
     ),
     path(
+        "products/analytics/events/",
+        views.CatalogEventTrackView.as_view(),
+        name="catalog-event-track",
+    ),
+    path(
+        "products/home/popular-now/",
+        views.HomePopularNowView.as_view(),
+        name="home-popular-now",
+    ),
+    path(
+        "products/home/todays/",
+        views.HomeTodaysProductsView.as_view(),
+        name="home-todays",
+    ),
+    path(
         "products/<slug:slug>/",
         views.ProductDetailView.as_view(),
         name="product-detail",

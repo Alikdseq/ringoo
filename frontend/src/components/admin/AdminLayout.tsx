@@ -21,7 +21,6 @@ import {
   HardDriveDownload,
   Undo2,
   RefreshCw,
-  Palette,
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { BrandLogo } from '@/components/layout/BrandLogo';
@@ -45,7 +44,6 @@ const navItems = [
   { href: '/admin/categories', label: 'Категории', icon: Layers },
   { href: '/admin/stock', label: 'Остатки', icon: LayoutGrid },
   { href: '/admin/sync', label: 'Синхронизация 1С', icon: RefreshCw },
-  { href: '/admin/color-mappings', label: 'Цвета ↔ 1С', icon: Palette },
   { href: '/admin/users', label: 'Пользователи', icon: Users },
   { href: '/admin/content', label: 'Контент', icon: FileText },
   { href: '/admin/stores', label: 'Магазины', icon: Store },

@@ -447,6 +447,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.payments.tasks.reconcile_open_payments_task",
         "schedule": 60.0 * 3,  # каждые 3 минуты — пропущенный callback
     },
+    "refresh-home-collections": {
+        "task": "apps.products.tasks.refresh_home_collections_task",
+        "schedule": 60.0 * 10,  # подборки главной (блок 11)
+    },
 }
 if BACKUP_SCHEDULED_ENABLED:
     CELERY_BEAT_SCHEDULE["scheduled-offsite-backup"] = {
