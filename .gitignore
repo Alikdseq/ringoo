@@ -140,6 +140,12 @@ coverage/
 .nyc_output/
 backend/coverage.xml
 
+# Product photo import dry-run / apply reports
+backend/reports/
+
+# Local drop-folder for mass product photos (not site assets)
+frontend/public/Ринго/
+
 # Runtime backup archives (см. docs/BACKUP.md) — не игнорировать apps/backups
 /backups/
 /backup/
