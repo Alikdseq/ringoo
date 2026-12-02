@@ -103,7 +103,9 @@ describe('PromotionsPage', () => {
 
     expect(screen.getByText('Экономить — это умно. А у нас ещё и выгодно.')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Все акции' }).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Скидка %' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Рассрочка 0%' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Скидка %' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Подарок' })).not.toBeInTheDocument();
   });
 
   it('renders list of promotions with discount and timer', async () => {

@@ -42,12 +42,12 @@ export function DualPrice({
 
   if (size === 'pdp') {
     return (
-      <div className={cn('flex flex-col gap-1', alignCls, className)}>
-        <p className="whitespace-nowrap text-3xl font-semibold leading-none text-foreground sm:text-[44px] lg:text-[56px]">
+      <div className={cn('flex min-w-0 max-w-full flex-col gap-1', alignCls, className)}>
+        <p className="max-w-full text-[clamp(1.5rem,7vw,3.5rem)] font-semibold leading-none break-words text-foreground tabular-nums sm:whitespace-nowrap sm:text-[44px] lg:text-[56px]">
           {formatMoneyRu(nonCashPrice)}&nbsp;{CURRENCY_SYMBOL}
         </p>
         <p className="text-sm text-foreground-muted">Цена со скидкой</p>
-        <p className="whitespace-nowrap text-lg font-medium text-foreground-muted sm:text-xl">
+        <p className="max-w-full text-base font-medium break-words text-foreground-muted tabular-nums sm:whitespace-nowrap sm:text-xl">
           {formatMoneyRu(cashPrice)}&nbsp;{CURRENCY_SYMBOL}
         </p>
       </div>

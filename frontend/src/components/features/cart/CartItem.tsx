@@ -53,8 +53,8 @@ export function CartItem({ item, onIncrease, onDecrease, onRemove }: CartItemPro
       exit={reducedMotion ? undefined : { opacity: 0, y: -8, scale: 0.98 }}
       transition={{ duration: reducedMotion ? 0 : 0.18 }}
     >
-      <Card className="flex gap-4">
-        <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-900">
+      <Card className="flex max-w-full gap-3 overflow-hidden sm:gap-4">
+        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-900 sm:h-24 sm:w-24">
           {imageSrc ? (
             <Image
               src={imageSrc}

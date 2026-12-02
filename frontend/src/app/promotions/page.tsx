@@ -14,11 +14,7 @@ import { CURRENCY_SYMBOL } from '@/lib/constants';
 import { resolveProductDisplayPrice } from '@/lib/product-pricing';
 import { DualPrice } from '@/components/features/products/DualPrice';
 import { cn } from '@/lib/theme/utils';
-import {
-  HOME_SECTION_CLASS,
-  HOME_SECTION_INNER_CLASS,
-  PRODUCT_CARD_GRID_CLASS,
-} from '@/lib/theme/spacing';
+import { HOME_SECTION_CLASS, HOME_SECTION_INNER_CLASS } from '@/lib/theme/spacing';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Loading } from '@/components/ui/Loading';
@@ -26,13 +22,14 @@ import { SubscribeDealsSection } from '@/components/home/SubscribeDealsSection';
 import { InstallmentZeroSection } from '@/components/home/InstallmentZeroSection';
 import { getProductDetail, getProducts } from '@/lib/api/services/products.service';
 import type { Product } from '@/types';
-import { ProductCard } from '@/components/features/products/ProductCard';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Navigation } from 'swiper/modules';
 import 'swiper/css';
 import 'swiper/css/navigation';
 
-type PromoKind = 'all' | 'discount' | 'installment' | 'gift' | 'product_of_day';
+/** Фильтры витрины: без отдельных «Скидка» / «Подарок» — скидки и подарки входят в «Все акции». */
+type PromoKind = 'all' | 'installment' | 'product_of_day';
+type PromoCardKind = 'discount' | 'installment' | 'gift' | 'product_of_day';
 
 /** Товар дня на странице акций (slug в каталоге). */
 const PRODUCT_OF_DAY_SLUG = 'iphone-iphone-17-pro-max';
@@ -55,7 +52,7 @@ function toUtmCatalogHref(p: Promotion) {
   return `${base}?${q.toString()}`;
 }
 
-function guessKind(p: Promotion): Exclude<PromoKind, 'all'> {
+function guessKind(p: Promotion): PromoCardKind {
   const t = `${p.title ?? ''} ${p.description ?? ''}`.toLowerCase();
   if (t.includes('товар дня')) return 'product_of_day';
   if (t.includes('расср') || t.includes('0%')) return 'installment';
@@ -83,7 +80,7 @@ function PromoImageArea({
   );
 }
 
-function PromoBadge({ kind, text }: { kind: Exclude<PromoKind, 'all'>; text: string }) {
+function PromoBadge({ kind, text }: { kind: PromoCardKind; text: string }) {
   const tone =
     kind === 'installment'
       ? 'bg-emerald-600'
@@ -153,7 +150,7 @@ function PromoCard({ promotion }: { promotion: Promotion }) {
     kind === 'installment'
       ? '0%'
       : kind === 'gift'
-        ? 'Подарок'
+        ? 'Акция'
         : kind === 'product_of_day'
           ? 'Товар дня'
           : formatDiscount(promotion);
@@ -238,14 +235,12 @@ function PromoCard({ promotion }: { promotion: Promotion }) {
 function Filters({ value, onChange }: { value: PromoKind; onChange: (v: PromoKind) => void }) {
   const chips: { id: PromoKind; label: string }[] = [
     { id: 'all', label: 'Все акции' },
-    { id: 'discount', label: 'Скидка %' },
     { id: 'installment', label: 'Рассрочка 0%' },
-    { id: 'gift', label: 'Подарок' },
     { id: 'product_of_day', label: 'Товар дня' },
   ];
 
   return (
-    <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-2">
+    <div className="no-scrollbar -mx-4 flex max-w-[100vw] gap-2 overflow-x-auto overscroll-x-contain px-4 py-2">
       {chips.map(c => {
         const active = c.id === value;
         return (
@@ -254,7 +249,7 @@ function Filters({ value, onChange }: { value: PromoKind; onChange: (v: PromoKin
             type="button"
             onClick={() => onChange(c.id)}
             className={cn(
-              'shrink-0 rounded-full border px-4 py-2 text-sm font-medium transition-colors',
+              'min-h-[44px] shrink-0 touch-manipulation rounded-full border px-4 py-2 text-sm font-medium transition-colors',
               active
                 ? 'border-brand bg-brand text-white'
                 : 'border-border bg-white text-foreground hover:bg-zinc-50'
@@ -288,11 +283,11 @@ function PromoHero({ onScrollToList }: { onScrollToList: () => void }) {
             % :)
           </div>
           <div className="relative max-w-3xl">
-            <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+            <h1 className="break-words text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
               Экономить — это умно. А у нас ещё и выгодно.
             </h1>
             <p className="mt-3 text-base text-foreground-muted sm:text-lg">
-              Скидки, рассрочка 0%, подарки. Выбирай и забирай.
+              Скидки и рассрочка 0%. Выбирай и забирай.
             </p>
             <div className="mt-6">
               <Button type="button" className="w-full sm:w-auto" onClick={onScrollToList}>
@@ -514,10 +509,6 @@ function Faq() {
       a: 'Если товар участвует в акции и отмечен как активный — да. Уточняйте в карточке акции.',
     },
     {
-      q: 'Как получить подарок?',
-      a: 'Добавьте товар-участник в корзину и выполните условие акции. Подарок будет отображён при оформлении.',
-    },
-    {
       q: 'Что происходит после окончания акции?',
       a: 'Акция помечается как завершённая или скрывается. Мы стараемся держать список актуальным.',
     },
@@ -604,22 +595,13 @@ export default function PromotionsPage() {
   });
 
   const products: Product[] = productsData?.results ?? [];
-  const discountedProducts = useMemo(() => {
-    return products.filter(p => {
-      const old = p.old_price ? Number(p.old_price) : null;
-      const cur = p.price ? Number(p.price) : null;
-      const byOldPrice =
-        old != null && cur != null && Number.isFinite(old) && Number.isFinite(cur) && old > cur;
-      const byPercent = p.discount_percent != null && Number(p.discount_percent) > 0;
-      return byOldPrice || byPercent;
-    });
-  }, [products]);
 
   const enriched = useMemo(() => {
     return promotions.map(p => ({ p, kind: guessKind(p) }));
   }, [promotions]);
 
   const filtered = useMemo(() => {
+    // «Все акции» — полный список API (включая скидки и gift-акции), без отдельного фильтра.
     if (filter === 'all') return enriched;
     return enriched.filter(x => x.kind === filter);
   }, [enriched, filter]);
@@ -631,10 +613,9 @@ export default function PromotionsPage() {
 
   const productOfDayProduct = useMemo(() => {
     if (pinnedProductOfDay) return pinnedProductOfDay;
-    if (discountedProducts.length > 0) return discountedProducts[0];
     if (products[0]) return products[0];
     return fallbackProductData?.results?.[0] ?? null;
-  }, [pinnedProductOfDay, discountedProducts, products, fallbackProductData?.results]);
+  }, [pinnedProductOfDay, products, fallbackProductData?.results]);
 
   const onScrollToList = () => {
     listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -698,63 +679,25 @@ export default function PromotionsPage() {
         <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="mb-6">
             <h2 className="text-2xl font-semibold text-foreground sm:text-3xl">
-              {filter === 'discount'
-                ? 'Скидки'
-                : filter === 'installment'
-                  ? 'Рассрочка 0%'
-                  : filter === 'gift'
-                    ? 'Подарки'
-                    : filter === 'product_of_day'
-                      ? 'Товар дня'
-                      : 'Все акции'}
+              {filter === 'installment'
+                ? 'Рассрочка 0%'
+                : filter === 'product_of_day'
+                  ? 'Товар дня'
+                  : 'Все акции'}
             </h2>
             <p className="mt-2 text-base text-foreground-muted sm:text-lg">
-              Выбирай тип выгоды и забирай.
+              {filter === 'all'
+                ? 'Все текущие предложения в одном списке.'
+                : 'Выбирай тип выгоды и забирай.'}
             </p>
           </div>
 
           {filter === 'product_of_day' ? (
             <Card className="p-6 text-center text-foreground-muted">Товар дня показан выше.</Card>
           ) : filter === 'installment' ? (
-            <div className="-mx-2 overflow-hidden sm:-mx-4 lg:-mx-6">
+            <div className="-mx-2 max-w-full overflow-hidden sm:-mx-4 lg:-mx-6">
               <InstallmentZeroSection />
             </div>
-          ) : filter === 'discount' ? (
-            <>
-              {productsLoading ? (
-                <div className="flex min-h-[40vh] items-center justify-center">
-                  <Loading />
-                </div>
-              ) : discountedProducts.length === 0 ? (
-                <Card className="p-6 text-center text-foreground-muted">
-                  Сейчас нет товаров со скидкой.
-                </Card>
-              ) : (
-                <div className={PRODUCT_CARD_GRID_CLASS}>
-                  {discountedProducts.slice(0, visibleCount).map((p, idx) => (
-                    <ProductCard
-                      key={p.id}
-                      product={p}
-                      priority={idx === 0}
-                      enableTilt
-                      className="h-full"
-                    />
-                  ))}
-                </div>
-              )}
-
-              {discountedProducts.length > visibleCount && (
-                <div className="mt-6 flex justify-center">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setVisibleCount(v => v + 12)}
-                  >
-                    Показать ещё
-                  </Button>
-                </div>
-              )}
-            </>
           ) : (
             <>
               {isLoading ? (
@@ -771,7 +714,7 @@ export default function PromotionsPage() {
                 </Card>
               ) : (
                 <>
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {filtered.slice(0, visibleCount).map(({ p }) => (
                       <PromoCard key={p.id} promotion={p} />
                     ))}

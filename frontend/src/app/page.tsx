@@ -22,14 +22,6 @@ const VideoReviewsSection = dynamic(
   { loading: () => <div className="min-h-[200px] animate-pulse rounded-2xl bg-zinc-100" /> }
 );
 
-const GiftTilesSection = dynamic(
-  () =>
-    import('@/components/home/GiftTilesSection').then(m => ({
-      default: m.GiftTilesSection,
-    })),
-  { loading: () => <div className="min-h-[120px] animate-pulse rounded-2xl bg-zinc-100" /> }
-);
-
 const BenefitsSection = dynamic(
   () =>
     import('@/components/home/BenefitsSection').then(m => ({
@@ -70,7 +62,6 @@ export default async function Home() {
       <NearbyStoresSection />
       <PopularNowSection initialCollection={popularNow} />
       <VideoReviewsSection />
-      <GiftTilesSection />
       <BenefitsSection />
       <SubscribeDealsSection />
     </>

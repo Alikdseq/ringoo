@@ -8,7 +8,7 @@ const monthYear = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numer
 export const metadata: Metadata = buildPageMetadata({
   title: `Акции и скидки Ringoo — спецпредложения ${monthYear}`,
   description:
-    'Актуальные акции Ringoo: скидки на смартфоны и технику, рассрочка 0%, подарки. Самовывоз во Владикавказе, доставка по Осетии и России.',
+    'Актуальные акции Ringoo: скидки на смартфоны и технику, рассрочка 0%. Самовывоз во Владикавказе, доставка по Осетии и России.',
   path: '/promotions',
 });
 

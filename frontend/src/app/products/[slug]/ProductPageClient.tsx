@@ -177,7 +177,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
             />
           </div>
 
-          <div className="w-full rounded-[32px] border border-border bg-white p-4 sm:p-7 lg:w-auto lg:p-10">
+          <div className="w-full min-w-0 max-w-full overflow-hidden rounded-[32px] border border-border bg-white p-4 sm:p-7 lg:w-auto lg:p-10">
             <div className="mb-3 flex items-center gap-1 text-sm text-zinc-800">
               <Star className="h-4 w-4 fill-zinc-900 text-zinc-900" />
               <Star className="h-4 w-4 fill-zinc-900 text-zinc-900" />
@@ -194,11 +194,14 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
                 <h1 className="text-2xl font-semibold leading-tight tracking-tight text-foreground sm:text-3xl lg:max-w-[28rem] lg:text-5xl">
                   {product.title ?? 'Без названия'}
                 </h1>
-                <p className="mt-2 text-sm text-foreground-muted">
-                  {stripDescriptionHtml(product.short_description) ||
-                    stripDescriptionHtml(product.description).slice(0, 200) ||
-                    'Премиальные материалы и точная посадка под устройство.'}
-                </p>
+                {(() => {
+                  const blurb =
+                    stripDescriptionHtml(product.short_description) ||
+                    stripDescriptionHtml(product.description).slice(0, 200);
+                  return blurb ? (
+                    <p className="mt-2 break-words text-sm text-foreground-muted">{blurb}</p>
+                  ) : null;
+                })()}
               </div>
               <div
                 ref={priceRef}

@@ -52,13 +52,13 @@ export const HEADER_OUTER_CLASS =
 export const HEADER_PILL_CLASS =
   'box-border w-full max-w-full rounded-full border-2 border-[var(--color-brand)] bg-white shadow-[0_0_0_1px_rgba(34,197,94,0.35),0_0_18px_rgba(34,197,94,0.28),0_0_42px_rgba(34,197,94,0.14)]';
 
-/** Сетка карточек товара (общая): 1 col mobile, 2 md, 3 lg */
+/** Сетка карточек товара (общая): 1 col mobile, 2 md, 3 lg; min-w-0 против горизонтального overflow */
 export const PRODUCT_CARD_GRID_CLASS =
-  'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-7';
+  'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-7 [&>*]:min-w-0';
 
 /** Сетка только каталога: на десктопе ровно 3 колонки (шире карточки) */
 export const CATALOG_PRODUCT_CARD_GRID_CLASS =
-  'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-7';
+  'grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3 lg:gap-7 [&>*]:min-w-0';
 
 /** Иконки хедера: компакт на узких экранах, стабильный размер на md+ */
 export const HEADER_ICON_BUTTON_CLASS =

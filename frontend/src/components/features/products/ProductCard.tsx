@@ -233,7 +233,7 @@ export function ProductCard({
       <Card
         variant="interactive"
         className={cn(
-          'flex h-full flex-col overflow-hidden p-0',
+          'flex h-full min-w-0 w-full flex-col overflow-hidden p-0',
           'rounded-2xl border border-border bg-white md:rounded-[28px]',
           className
         )}

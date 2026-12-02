@@ -97,6 +97,20 @@ body {
     sans-serif;
 }
 
+/* Картинки и медиа не раздувают viewport на узких экранах */
+img,
+video,
+canvas,
+svg {
+  max-width: 100%;
+}
+
+/* Длинные слова/URL в карточках и формах */
+.break-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 @keyframes skeleton-shimmer {
   0% {
     opacity: 0.6;

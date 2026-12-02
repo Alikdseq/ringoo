@@ -166,13 +166,13 @@ export function Footer({ initialCategories }: FooterProps) {
             <p className="mb-3 text-sm text-zinc-300">
               Оставьте ваши контакты и мы вам перезвоним.
             </p>
-            <div className="flex gap-2">
+            <div className="flex min-w-0 gap-2">
               <Input
                 type="tel"
                 placeholder="Ваш телефон"
                 value={phone}
                 onChange={e => setPhone(e.target.value)}
-                className="flex-1 border-zinc-600 bg-zinc-700 text-white placeholder:text-zinc-400"
+                className="min-w-0 flex-1 border-zinc-600 bg-zinc-700 text-white placeholder:text-zinc-400"
               />
               <Button
                 type="button"

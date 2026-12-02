@@ -33,10 +33,11 @@ describe('responsive layout contracts (B8-019)', () => {
     expect(HEADER_ICON_BUTTON_CLASS).toMatch(/min-h-9|min-h-10/);
   });
 
-  it('product grid is 1→2→3 columns', () => {
+  it('product grid is 1→2→3 columns and prevents child overflow', () => {
     expect(PRODUCT_CARD_GRID_CLASS).toContain('grid-cols-1');
     expect(PRODUCT_CARD_GRID_CLASS).toContain('md:grid-cols-2');
     expect(PRODUCT_CARD_GRID_CLASS).toContain('lg:grid-cols-3');
+    expect(PRODUCT_CARD_GRID_CLASS).toContain('[&>*]:min-w-0');
   });
 
   it('admin tables scroll horizontally on narrow screens', () => {
