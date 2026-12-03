@@ -872,8 +872,10 @@ class OrderProductRateView(APIView):
         comment = data.get("comment") or ""
 
         with transaction.atomic():
+            # of=("self",): OrderItem.product nullable → select_related делает
+            # OUTER JOIN; PostgreSQL запрещает FOR UPDATE на nullable side.
             item = (
-                OrderItem.objects.select_for_update()
+                OrderItem.objects.select_for_update(of=("self",))
                 .select_related("order", "product")
                 .filter(pk=order_item_id, order__user=request.user)
                 .first()
