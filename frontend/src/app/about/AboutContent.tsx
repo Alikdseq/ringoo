@@ -5,7 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useQuery } from '@tanstack/react-query';
-import { Award, ExternalLink, MapPin, Star, Wrench, Zap } from 'lucide-react';
+import { Award, ChevronLeft, ChevronRight, ExternalLink, MapPin, Star, Wrench, Zap } from 'lucide-react';
 import type { Manager, ManagerStore } from '@/lib/api/services/stores.service';
 import { getManagers, getStores } from '@/lib/api/services/stores.service';
 import { staffProfilePath } from '@/lib/staff-path';
@@ -110,6 +110,53 @@ function useAutoScrollRail(
     }, ms);
     return () => window.clearInterval(t);
   }, [enabled, ms, ref]);
+}
+
+/** Подсказка горизонтального скролла: стрелки по краям, пока есть куда листать. */
+function useHorizontalScrollHints(
+  ref: React.RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  contentKey = 0
+) {
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) {
+      setCanLeft(false);
+      setCanRight(false);
+      return;
+    }
+    const el = ref.current;
+    if (!el) return;
+
+    const update = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 4) {
+        setCanLeft(false);
+        setCanRight(false);
+        return;
+      }
+      setCanLeft(el.scrollLeft > 4);
+      setCanRight(el.scrollLeft < max - 4);
+    };
+
+    update();
+    // После смены списка карточек layout может прийти на следующий кадр.
+    const raf = window.requestAnimationFrame(update);
+    el.addEventListener('scroll', update, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      el.removeEventListener('scroll', update);
+      ro?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [enabled, ref, contentKey]);
+
+  return { canLeft, canRight };
 }
 
 function ManagerCard({ manager }: { manager: Manager }) {
@@ -311,6 +358,12 @@ export function AboutContent() {
         return true;
       }),
     [managers, filterCity, filterStoreId]
+  );
+
+  const managerScrollHints = useHorizontalScrollHints(
+    railManagersRef,
+    filteredManagers.length > 1,
+    filteredManagers.length
   );
 
   useEffect(() => {
@@ -532,16 +585,46 @@ export function AboutContent() {
                     ))}
                   </div>
 
-                  {/* Mobile rail */}
-                  <div
-                    ref={railManagersRef}
-                    className="no-scrollbar flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2 lg:hidden"
-                  >
-                    {filteredManagers.map(m => (
-                      <div key={m.id} className="w-[340px] shrink-0 snap-start">
-                        <ManagerCard manager={m} />
+                  {/* Mobile rail — peek следующей карточки + стрелки по краям */}
+                  <div className="relative lg:hidden">
+                    <div
+                      ref={railManagersRef}
+                      className="flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain pb-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    >
+                      {filteredManagers.map(m => (
+                        <div
+                          key={m.id}
+                          className="w-[min(300px,78vw)] shrink-0 snap-start"
+                        >
+                          <ManagerCard manager={m} />
+                        </div>
+                      ))}
+                    </div>
+                    {managerScrollHints.canLeft ? (
+                      <div
+                        className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-start bg-gradient-to-r from-background via-background/80 to-transparent pl-0.5"
+                        aria-hidden
+                      >
+                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-white/95 text-foreground shadow-sm">
+                          <ChevronLeft className="h-4 w-4" />
+                        </span>
                       </div>
-                    ))}
+                    ) : null}
+                    {managerScrollHints.canRight ? (
+                      <div
+                        className="pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-end bg-gradient-to-l from-background via-background/80 to-transparent pr-0.5"
+                        aria-hidden
+                      >
+                        <span className="inline-flex h-8 w-8 animate-pulse items-center justify-center rounded-full border border-border bg-white/95 text-foreground shadow-sm">
+                          <ChevronRight className="h-4 w-4" />
+                        </span>
+                      </div>
+                    ) : null}
+                    {managerScrollHints.canRight ? (
+                      <p className="mt-2 text-center text-xs text-foreground-muted lg:hidden">
+                        Листайте вправо — ещё менеджеры
+                      </p>
+                    ) : null}
                   </div>
                   <p className="mt-6 text-center text-xs text-foreground-muted">
                     Размещение фотографий и ФИО сотрудников на сайте осуществляется с их согласия.{' '}

@@ -58,13 +58,14 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
 
     useEffect(() => {
       function handleClickOutside(e: MouseEvent) {
-        if (
-          dropdownRef.current &&
-          !dropdownRef.current.contains(e.target as Node) &&
-          !(e.target as HTMLElement).closest?.('[data-header-search-input]')
-        ) {
-          closeDropdown();
-        }
+        const target = e.target as Node | null;
+        if (!target) return;
+        // Мобильная панель и десктопный dropdown — единая зона; иначе mousedown
+        // по результату вне input-wrapper закрывает панель до click → ghost-click на «Каталог».
+        if (dropdownRef.current?.contains(target)) return;
+        if ((target as HTMLElement).closest?.('[data-header-search-panel]')) return;
+        if ((target as HTMLElement).closest?.('[data-header-search-input]')) return;
+        closeDropdown();
       }
       document.addEventListener('mousedown', handleClickOutside);
       return () => document.removeEventListener('mousedown', handleClickOutside);
@@ -72,11 +73,10 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
 
     const handleSelect = useCallback(
       (slug: string) => {
-        closeDropdown();
         setQuery('');
         setDebouncedQuery('');
+        closeDropdown();
         router.push(`/products/${slug}`);
-        setMobileOpen(false);
       },
       [closeDropdown, router]
     );
@@ -175,10 +175,13 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
 
         {/* Мобильная панель поиска (полноэкранная модалка) */}
         {mobileOpen && (
-          <div className="fixed inset-0 z-[100] bg-white lg:hidden">
-            <div className="flex flex-col h-full">
-              <div className="flex items-center gap-2 border-b border-border px-3 py-3">
-                <div className="relative flex-1" ref={dropdownRef}>
+          <div
+            data-header-search-panel
+            className="fixed inset-0 z-[100] flex max-h-[100dvh] flex-col bg-white lg:hidden"
+          >
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-3">
+                <div className="relative flex-1">
                   <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground-muted" />
                   <input
                     data-header-search-input
@@ -200,7 +203,7 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <div className="flex-1 overflow-auto">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
                 {debouncedQuery.length >= MIN_LENGTH && (
                   <>
                     {isLoading ? (
@@ -214,12 +217,13 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                         Ничего не найдено по запросу «{debouncedQuery}»
                       </div>
                     ) : (
-                      <ul className="divide-y divide-border">
+                      <ul className="divide-y divide-border pb-[max(1rem,env(safe-area-inset-bottom))]">
                         {results.map(item => (
                           <li key={item.id}>
                             <button
                               type="button"
                               className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-zinc-50 active:bg-zinc-100"
+                              onPointerDown={e => e.stopPropagation()}
                               onClick={() => handleSelect(item.slug)}
                             >
                               {item.image ? (

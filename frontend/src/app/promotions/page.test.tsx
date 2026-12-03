@@ -23,9 +23,8 @@ vi.mock('@/lib/api/services/promotions.service', () => ({
   getPromotions: vi.fn(),
 }));
 
-vi.mock('@/lib/api/services/products.service', () => ({
-  getProducts: vi.fn(),
-  getProductDetail: vi.fn().mockResolvedValue(null),
+vi.mock('@/lib/api/services/analytics.service', () => ({
+  getTodaysProducts: vi.fn().mockResolvedValue({ results: [], mode: 'fallback', count: 0 }),
 }));
 
 vi.mock('@/lib/hooks/useProducts', () => ({
@@ -34,9 +33,6 @@ vi.mock('@/lib/hooks/useProducts', () => ({
 
 const mockGetPromotions = vi.mocked(
   (await import('@/lib/api/services/promotions.service')).getPromotions
-);
-const mockGetProducts = vi.mocked(
-  (await import('@/lib/api/services/products.service')).getProducts
 );
 
 const futureEnd = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
@@ -55,32 +51,6 @@ const mockPromotions = [
   },
 ];
 
-const mockProducts = {
-  count: 1,
-  next: null,
-  previous: null,
-  results: [
-    {
-      id: 'prod1',
-      title: 'Товар со скидкой',
-      slug: 'discounted',
-      price: '9000',
-      old_price: '10000',
-      rating: 4.6,
-      reviews_count: 10,
-      category: {
-        id: 'c1',
-        title: 'Электроника',
-        slug: 'electronics',
-        parent: null,
-        description: null,
-      },
-      discount_percent: 10,
-      availability_status: 'in_stock' as const,
-    },
-  ],
-};
-
 function renderWithClient(ui: React.ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -95,7 +65,6 @@ function renderWithClient(ui: React.ReactElement) {
 describe('PromotionsPage', () => {
   beforeEach(() => {
     mockGetPromotions.mockResolvedValue(mockPromotions);
-    mockGetProducts.mockResolvedValue(mockProducts as any);
   });
 
   it('renders hero and filters', async () => {
@@ -118,12 +87,6 @@ describe('PromotionsPage', () => {
 
   it('shows empty state when no promotions', async () => {
     mockGetPromotions.mockResolvedValue([]);
-    mockGetProducts.mockResolvedValue({
-      count: 0,
-      next: null,
-      previous: null,
-      results: [],
-    } as any);
 
     renderWithClient(<PromotionsPage />);
 

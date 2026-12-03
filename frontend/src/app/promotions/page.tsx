@@ -20,7 +20,7 @@ import { Card } from '@/components/ui/Card';
 import { Loading } from '@/components/ui/Loading';
 import { SubscribeDealsSection } from '@/components/home/SubscribeDealsSection';
 import { InstallmentZeroSection } from '@/components/home/InstallmentZeroSection';
-import { getProductDetail, getProducts } from '@/lib/api/services/products.service';
+import { getTodaysProducts } from '@/lib/api/services/analytics.service';
 import type { Product } from '@/types';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Navigation } from 'swiper/modules';
@@ -30,9 +30,6 @@ import 'swiper/css/navigation';
 /** Фильтры витрины: без отдельных «Скидка» / «Подарок» — скидки и подарки входят в «Все акции». */
 type PromoKind = 'all' | 'installment' | 'product_of_day';
 type PromoCardKind = 'discount' | 'installment' | 'gift' | 'product_of_day';
-
-/** Товар дня на странице акций (slug в каталоге). */
-const PRODUCT_OF_DAY_SLUG = 'iphone-iphone-17-pro-max';
 
 const PRODUCT_OF_DAY_SWIPER_CLASS =
   'h-full w-full !p-0 max-md:[&_.swiper-button-next]:!hidden max-md:[&_.swiper-button-prev]:!hidden md:[&_.swiper-button-next]:!flex md:[&_.swiper-button-prev]:!flex md:[&_.swiper-button-next]:right-1 md:[&_.swiper-button-prev]:left-1 [&_.swiper-button-next]:!size-9 [&_.swiper-button-prev]:!size-9 [&_.swiper-button-next]:!bg-transparent [&_.swiper-button-prev]:!bg-transparent [&_.swiper-button-next]:!shadow-none [&_.swiper-button-prev]:!shadow-none [&_.swiper-button-next]:text-brand [&_.swiper-button-prev]:text-brand [&_.swiper-slide]:!flex [&_.swiper-slide]:items-center [&_.swiper-slide]:justify-center';
@@ -301,61 +298,6 @@ function PromoHero({ onScrollToList }: { onScrollToList: () => void }) {
   );
 }
 
-function ProductOfDayBlock({ promotion }: { promotion: Promotion }) {
-  const timeLeft = usePromotionCountdown(promotion.end_date);
-  return (
-    <section className={HOME_SECTION_CLASS}>
-      <div className={cn(HOME_SECTION_INNER_CLASS, 'max-md:px-4')}>
-        <div className="mb-6 text-center">
-          <h2 className="text-2xl font-semibold text-foreground sm:text-3xl">Товар дня</h2>
-          <p className="mt-2 text-base text-foreground-muted sm:text-lg">
-            Суперпредложение — успей забрать.
-          </p>
-        </div>
-
-        <Card className="mx-auto w-full max-w-full overflow-hidden p-0">
-          <div className="flex flex-col lg:grid lg:grid-cols-[1.05fr_0.95fr]">
-            <div className="order-2 flex w-full flex-col items-center justify-center space-y-4 px-6 py-6 text-center sm:px-8 sm:py-8 lg:order-2">
-              <PromoBadge kind="product_of_day" text="Товар дня" />
-              <h3 className="w-full text-2xl font-semibold tracking-tight text-foreground">
-                {promotion.title}
-              </h3>
-              <div className="w-full max-w-md text-sm text-foreground-muted">
-                {stripDescriptionHtml(promotion.description) || 'Ограниченное предложение'}
-              </div>
-              <div className="w-full max-w-sm rounded-2xl border border-border bg-white px-4 py-3">
-                <div className="text-sm font-medium text-foreground-muted">До конца дня</div>
-                <div className="mt-1 text-xl font-semibold text-foreground tabular-nums sm:text-2xl">
-                  {timeLeft === 'Завершена' ? 'Завершена' : timeLeft}
-                </div>
-              </div>
-              <Button asChild className="w-full max-w-xs">
-                <Link href={toUtmCatalogHref(promotion)}>Купить со скидкой</Link>
-              </Button>
-            </div>
-            <PromoImageArea className="order-1 lg:order-1">
-              {promotion.image ? (
-                <Image
-                  src={getMediaUrl(promotion.image)}
-                  alt=""
-                  width={900}
-                  height={700}
-                  className="mx-auto max-h-full max-w-full object-contain object-center"
-                  sizes="(max-width: 1024px) 100vw, 50vw"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center text-foreground-subtle">
-                  Товар дня
-                </div>
-              )}
-            </PromoImageArea>
-          </div>
-        </Card>
-      </div>
-    </section>
-  );
-}
-
 function endOfTodayISO(): string {
   const d = new Date();
   d.setHours(23, 59, 59, 999);
@@ -574,27 +516,12 @@ export default function PromotionsPage() {
     queryFn: () => getPromotions({}),
   });
 
-  const { data: productsData, isLoading: productsLoading } = useQuery({
-    queryKey: ['products', 'promotions', { page_size: 48, ordering: 'rating_desc' }],
-    queryFn: () => getProducts({ page_size: 48, ordering: 'rating_desc', page: 1 }),
+  // Тот же источник, что у блока «Товары дня» на главной.
+  const { data: todaysCollection, isLoading: todaysLoading } = useQuery({
+    queryKey: ['products', 'home', 'todays'],
+    queryFn: getTodaysProducts,
     staleTime: 60 * 1000,
   });
-
-  const { data: fallbackProductData } = useQuery({
-    queryKey: ['products', 'promotions', 'product-of-day-fallback'],
-    queryFn: () => getProducts({ page_size: 1, ordering: 'popular', page: 1 }),
-    staleTime: 60 * 1000,
-    enabled: !productsLoading && (productsData?.results?.length ?? 0) === 0,
-  });
-
-  const { data: pinnedProductOfDay, isLoading: pinnedProductLoading } = useQuery({
-    queryKey: ['products', 'product-of-day', PRODUCT_OF_DAY_SLUG],
-    queryFn: () => getProductDetail(PRODUCT_OF_DAY_SLUG),
-    staleTime: 5 * 60 * 1000,
-    retry: 1,
-  });
-
-  const products: Product[] = productsData?.results ?? [];
 
   const enriched = useMemo(() => {
     return promotions.map(p => ({ p, kind: guessKind(p) }));
@@ -606,16 +533,8 @@ export default function PromotionsPage() {
     return enriched.filter(x => x.kind === filter);
   }, [enriched, filter]);
 
-  const productOfDay = useMemo(
-    () => enriched.find(x => x.kind === 'product_of_day')?.p ?? null,
-    [enriched]
-  );
-
-  const productOfDayProduct = useMemo(() => {
-    if (pinnedProductOfDay) return pinnedProductOfDay;
-    if (products[0]) return products[0];
-    return fallbackProductData?.results?.[0] ?? null;
-  }, [pinnedProductOfDay, products, fallbackProductData?.results]);
+  /** Первый товар из home/todays — синхрон с главной (без hardcoded slug). */
+  const productOfDayProduct: Product | null = todaysCollection?.results?.[0] ?? null;
 
   const onScrollToList = () => {
     listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -663,10 +582,9 @@ export default function PromotionsPage() {
       </section>
 
       <div ref={productOfDayRef}>
-        {productOfDay && <ProductOfDayBlock promotion={productOfDay} />}
-        {!productOfDay && productOfDayProduct ? (
+        {productOfDayProduct ? (
           <ProductOfDayProductBlock product={productOfDayProduct} />
-        ) : !productOfDay && (productsLoading || pinnedProductLoading) ? (
+        ) : todaysLoading ? (
           <section className={HOME_SECTION_CLASS}>
             <div className={HOME_SECTION_INNER_CLASS}>
               <Loading />
