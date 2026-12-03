@@ -210,7 +210,13 @@ class News(models.Model):
 
 
 class Review(models.Model):
-    """Отзыв на товар."""
+    """
+    Оценка/отзыв на товар.
+
+    Новые оценки создаются только из позиции завершённого заказа
+    (order_item + is_verified_purchase). Старые записи без order_item
+    сохраняются и участвуют в рейтинге, если is_approved=True.
+    """
 
     RATING_CHOICES = [(i, str(i)) for i in range(1, 6)]
 
@@ -233,6 +239,15 @@ class Review(models.Model):
         related_name="reviews",
         verbose_name="Пользователь",
     )
+    order_item = models.OneToOneField(
+        "orders.OrderItem",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="product_review",
+        verbose_name="Позиция заказа",
+        help_text="Связь с купленной позицией; пусто у legacy-отзывов.",
+    )
     name = models.CharField(
         max_length=255,
         blank=True,
@@ -247,8 +262,16 @@ class Review(models.Model):
         choices=RATING_CHOICES,
         verbose_name="Оценка",
     )
-    comment = models.TextField(verbose_name="Текст отзыва")
-    is_approved = models.BooleanField(default=False, verbose_name="Одобрен")
+    comment = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="Текст отзыва",
+    )
+    is_approved = models.BooleanField(
+        default=True,
+        verbose_name="Одобрен",
+        help_text="Публикуется на витрине и входит в средний рейтинг.",
+    )
     is_verified_purchase = models.BooleanField(
         default=False,
         verbose_name="Покупка подтверждена",
@@ -266,11 +289,7 @@ class Review(models.Model):
             models.Index(fields=["is_approved"]),
         ]
         constraints = [
-            models.UniqueConstraint(
-                fields=["product", "user"],
-                condition=Q(user__isnull=False),
-                name="content_review_unique_product_user",
-            ),
+            # Legacy guest uniqueness (новые оценки идут через order_item).
             models.UniqueConstraint(
                 fields=["product", "email"],
                 condition=Q(user__isnull=True) & Q(email__isnull=False),

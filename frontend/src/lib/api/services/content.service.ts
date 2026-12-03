@@ -39,3 +39,32 @@ export async function getTags(): Promise<ContentTag[]> {
   const { data } = await apiClient.get<ContentTag[]>('/content/tags/');
   return Array.isArray(data) ? data : [];
 }
+
+export interface ProductReviewListItem {
+  id: string;
+  product: string;
+  name: string;
+  author_display?: string;
+  rating: number;
+  comment: string;
+  is_verified_purchase: boolean;
+  created_at: string;
+}
+
+export async function getProductReviews(params: {
+  product: string;
+  page?: number;
+  page_size?: number;
+}): Promise<PaginatedResponse<ProductReviewListItem>> {
+  const { data } = await apiClient.get<PaginatedResponse<ProductReviewListItem>>(
+    '/content/reviews/',
+    {
+      params: {
+        product: params.product,
+        page: params.page,
+        page_size: params.page_size ?? 10,
+      },
+    }
+  );
+  return data;
+}

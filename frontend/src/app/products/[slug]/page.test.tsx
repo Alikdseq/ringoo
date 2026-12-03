@@ -61,6 +61,15 @@ vi.mock('@/lib/api/services/stores.service', () => ({
   }),
 }));
 
+vi.mock('@/lib/api/services/content.service', () => ({
+  getProductReviews: vi.fn().mockResolvedValue({
+    count: 0,
+    next: null,
+    previous: null,
+    results: [],
+  }),
+}));
+
 vi.mock('@/lib/hooks/useProducts', () => ({
   useProduct: () => ({
     data: product,

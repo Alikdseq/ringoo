@@ -216,6 +216,13 @@ export interface Cart {
 
 // --- Заказы ---
 
+export interface OrderItemProductReview {
+  id: string;
+  rating: number;
+  comment: string;
+  created_at?: string | null;
+}
+
 export interface OrderItem {
   id: string;
   product?: string | null;
@@ -227,6 +234,10 @@ export interface OrderItem {
   color_label?: string;
   color_slug?: string;
   color_hex?: string;
+  /** Оценка товара по этой позиции (если уже оставлена). */
+  product_review?: OrderItemProductReview | null;
+  /** Можно ли оценить товар (сервер: заказ выполнен и оценки ещё нет). */
+  can_rate_product?: boolean;
 }
 
 export interface Order {

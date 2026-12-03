@@ -25,14 +25,20 @@ export interface AdminNewsListItem {
 export interface AdminReviewListItem {
   id: string;
   product: string;
+  product_title?: string;
+  product_slug?: string;
   user: string | null;
   name: string;
+  author_name?: string;
   /** Доступен только в admin_api (SEC-002). */
   email?: string | null;
   rating: number;
   comment: string;
   is_approved: boolean;
   is_verified_purchase: boolean;
+  order_id?: string | null;
+  order_number?: string | null;
+  order_item?: string | null;
   created_at: string;
 }
 
@@ -47,6 +53,11 @@ export interface AdminNewsParams {
 export interface AdminReviewParams {
   page?: number;
   is_approved?: string;
+  rating?: number | string;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+  is_verified_purchase?: string;
 }
 
 export interface AdminArticlePayload {
@@ -257,6 +268,21 @@ export async function getAdminReviews(
   }
   if (params.is_approved) {
     query.is_approved = params.is_approved;
+  }
+  if (params.rating != null && params.rating !== '') {
+    query.rating = params.rating;
+  }
+  if (params.search?.trim()) {
+    query.search = params.search.trim();
+  }
+  if (params.date_from) {
+    query.date_from = params.date_from;
+  }
+  if (params.date_to) {
+    query.date_to = params.date_to;
+  }
+  if (params.is_verified_purchase) {
+    query.is_verified_purchase = params.is_verified_purchase;
   }
 
   const { data } = await apiClient.get<PaginatedResponse<AdminReviewListItem>>(

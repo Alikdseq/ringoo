@@ -38,6 +38,7 @@ import {
   paymentStatusLabel,
   paymentTypeLabel,
 } from '@/lib/orders/status-labels';
+import { OrderItemProductRating } from '@/components/orders/OrderItemProductRating';
 
 function formatDate(date: string): string {
   const d = new Date(date);
@@ -196,15 +197,22 @@ function OrderDetail({
         </h2>
         <ul className="divide-y divide-zinc-200 text-sm dark:divide-zinc-800">
           {order.items.map(item => (
-            <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <div>
+            <li key={item.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+              <div className="min-w-0 flex-1">
                 <p className="font-medium text-zinc-900 dark:text-zinc-50">{item.product_title}</p>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   {item.quantity} × {item.price} {CURRENCY_SYMBOL}
                   {item.color_label ? ` · ${item.color_label}` : ''}
                 </p>
+                <OrderItemProductRating
+                  item={item}
+                  orderId={order.id}
+                  orderFulfilled={
+                    order.status === 'closed' && order.closure_result === 'completed'
+                  }
+                />
               </div>
-              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 sm:pt-0.5">
                 {item.item_total} {CURRENCY_SYMBOL}
               </p>
             </li>

@@ -6,14 +6,12 @@ ViewSets с фильтрацией, поиском, пагинацией.
 from rest_framework import viewsets
 from rest_framework.filters import SearchFilter
 from rest_framework.generics import ListAPIView
-from rest_framework.mixins import CreateModelMixin, ListModelMixin, RetrieveModelMixin
+from rest_framework.mixins import ListModelMixin, RetrieveModelMixin
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 
 from config.throttling import (
     AnonReadRateThrottle,
-    ReviewCreateAnonThrottle,
-    ReviewCreateUserThrottle,
     UserReadRateThrottle,
 )
 
@@ -24,7 +22,6 @@ from .serializers import (
     NewsListSerializer,
     NewsSerializer,
     PageGalleryImageSerializer,
-    ReviewCreateSerializer,
     ReviewSerializer,
     TagSerializer,
     VideoReviewSerializer,
@@ -145,24 +142,20 @@ class NewsViewSet(viewsets.ReadOnlyModelViewSet):
 class ReviewViewSet(
     ListModelMixin,
     RetrieveModelMixin,
-    CreateModelMixin,
     viewsets.GenericViewSet,
 ):
     """
-    Отзывы на товары: list, retrieve, create.
-    Создавать может любой (гость — name/email, авторизованный — user подставляется).
-    Публичный list/retrieve — только одобренные (SEC-002).
-    Create — отдельный throttle scope (SEC-004).
+    Публичные отзывы на товары: только list/retrieve одобренных (SEC-002).
+
+    Создание оценок — только через POST /api/v1/orders/product-rate/
+    из позиции завершённого заказа владельца.
     """
 
     permission_classes = (AllowAny,)
     pagination_class = ContentPagination
+    serializer_class = ReviewSerializer
 
     def get_throttles(self):
-        if self.action == "create":
-            if self.request.user and self.request.user.is_authenticated:
-                return [ReviewCreateUserThrottle()]
-            return [ReviewCreateAnonThrottle()]
         return [AnonReadRateThrottle(), UserReadRateThrottle()]
 
     def get_queryset(self):
@@ -173,17 +166,6 @@ class ReviewViewSet(
         if product_id:
             qs = qs.filter(product_id=product_id)
         return qs
-
-    def get_serializer_class(self):
-        if self.action == "create":
-            return ReviewCreateSerializer
-        return ReviewSerializer
-
-    def perform_create(self, serializer):
-        if self.request.user.is_authenticated:
-            serializer.save(user=self.request.user)
-        else:
-            serializer.save()
 
 
 class PageGalleryListView(ListAPIView):

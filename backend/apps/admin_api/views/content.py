@@ -91,22 +91,55 @@ class NewsAdminSerializer(serializers.ModelSerializer):
 
 
 class ReviewSerializer(serializers.ModelSerializer):
-    """Админский список отзывов: email доступен при правах content (SEC-002)."""
+    """Админский список оценок товаров: товар, заказ, автор (SEC-002: email для content)."""
+
+    product_title = serializers.CharField(source="product.title", read_only=True)
+    product_slug = serializers.CharField(source="product.slug", read_only=True)
+    order_id = serializers.SerializerMethodField()
+    order_number = serializers.SerializerMethodField()
+    author_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Review
         fields = (
             "id",
             "product",
+            "product_title",
+            "product_slug",
             "user",
             "name",
+            "author_name",
             "email",
             "rating",
             "comment",
             "is_approved",
             "is_verified_purchase",
+            "order_id",
+            "order_number",
+            "order_item",
             "created_at",
         )
+
+    def get_order_id(self, obj):
+        if obj.order_item_id and obj.order_item is not None:
+            return str(obj.order_item.order_id)
+        return None
+
+    def get_order_number(self, obj):
+        if obj.order_item_id and obj.order_item is not None:
+            return obj.order_item.order.order_number
+        return None
+
+    def get_author_name(self, obj) -> str:
+        if obj.name and obj.name.strip():
+            return obj.name.strip()
+        user = obj.user
+        if user is None:
+            return "—"
+        full = (user.get_full_name() or "").strip()
+        if full:
+            return full
+        return getattr(user, "username", None) or getattr(user, "email", None) or "—"
 
 
 class ReviewModerationSerializer(serializers.ModelSerializer):
@@ -190,11 +223,19 @@ class NewsAdminUpdateDeleteView(RetrieveAPIView, UpdateAPIView):
 
 class ReviewAdminListView(ListAPIView):
     permission_classes = admin_permissions(RINGOO_GROUP_CONTENT)
-    queryset = Review.objects.select_related("product", "user").order_by("-created_at")
+    queryset = Review.objects.select_related(
+        "product",
+        "user",
+        "order_item",
+        "order_item__order",
+    ).order_by("-created_at")
     serializer_class = ReviewSerializer
     pagination_class = PageNumberPagination
 
     def get_queryset(self):
+        from django.db.models import Q
+        from django.utils.dateparse import parse_date
+
         qs = super().get_queryset()
         approved = self.request.query_params.get("is_approved")
         if approved is not None:
@@ -202,6 +243,46 @@ class ReviewAdminListView(ListAPIView):
                 qs = qs.filter(is_approved=True)
             elif str(approved).lower() in ("false", "0", "no"):
                 qs = qs.filter(is_approved=False)
+
+        rating = self.request.query_params.get("rating")
+        if rating not in (None, ""):
+            try:
+                qs = qs.filter(rating=int(rating))
+            except (TypeError, ValueError):
+                pass
+
+        verified = self.request.query_params.get("is_verified_purchase")
+        if verified is not None:
+            if str(verified).lower() in ("true", "1", "yes"):
+                qs = qs.filter(is_verified_purchase=True)
+            elif str(verified).lower() in ("false", "0", "no"):
+                qs = qs.filter(is_verified_purchase=False)
+
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(product__title__icontains=search)
+                | Q(name__icontains=search)
+                | Q(user__username__icontains=search)
+                | Q(user__email__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__last_name__icontains=search)
+                | Q(comment__icontains=search)
+                | Q(order_item__order__order_number__icontains=search)
+            )
+
+        date_from = (self.request.query_params.get("date_from") or "").strip()
+        if date_from:
+            d_from = parse_date(date_from)
+            if d_from:
+                qs = qs.filter(created_at__date__gte=d_from)
+
+        date_to = (self.request.query_params.get("date_to") or "").strip()
+        if date_to:
+            d_to = parse_date(date_to)
+            if d_to:
+                qs = qs.filter(created_at__date__lte=d_to)
+
         return qs
 
 

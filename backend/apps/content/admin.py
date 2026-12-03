@@ -73,11 +73,18 @@ class ReviewAdmin(admin.ModelAdmin):
         "rating",
         "is_approved",
         "is_verified_purchase",
+        "order_item",
         "created_at",
     )
     list_filter = ("is_approved", "is_verified_purchase", "rating", "created_at")
-    search_fields = ("comment", "name", "email", "product__title")
-    raw_id_fields = ("product", "user")
+    search_fields = (
+        "comment",
+        "name",
+        "email",
+        "product__title",
+        "order_item__order__order_number",
+    )
+    raw_id_fields = ("product", "user", "order_item")
     readonly_fields = ("id", "created_at", "updated_at")
     date_hierarchy = "created_at"
 

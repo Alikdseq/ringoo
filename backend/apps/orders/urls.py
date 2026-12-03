@@ -16,6 +16,11 @@ urlpatterns = [
     path("status/", views.OrderStatusView.as_view(), name="order-status"),
     path("rate/", views.OrderRateView.as_view(), name="order-rate"),
     path(
+        "product-rate/",
+        views.OrderProductRateView.as_view(),
+        name="order-product-rate",
+    ),
+    path(
         "ratings-summary/",
         views.ManagerRatingSummaryView.as_view(),
         name="ratings-summary",

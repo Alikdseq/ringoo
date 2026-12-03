@@ -5,16 +5,18 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShoppingCart, Star } from 'lucide-react';
+import { ShoppingCart } from 'lucide-react';
 import type { ProductDetail, Store } from '@/types';
 import { getStores } from '@/lib/api/services/stores.service';
 import { addToCart } from '@/lib/api/services/cart.service';
+import { getProductReviews } from '@/lib/api/services/content.service';
 import { stripDescriptionHtml } from '@/lib/format-description';
 import { Loading } from '@/components/ui/Loading';
 import { Button } from '@/components/ui/Button';
 import { ProductSpecsTable } from '@/components/features/products/ProductSpecsTable';
 import { ProductTabs } from '@/components/features/products/ProductTabs';
 import { ProductDetailRecommendations } from '@/components/features/products/ProductDetailRecommendations';
+import { ProductRatingStars } from '@/components/features/products/ProductRatingStars';
 import { FreeDeliveryBadge } from '@/components/ui/FreeDeliveryBadge';
 import { useProduct } from '@/lib/hooks/useProducts';
 import { getSpecValue, getSpecValues } from '@/lib/utils/product-specs';
@@ -122,7 +124,15 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
     queryFn: () => getStores({ is_active: true }),
   });
 
+  const { data: reviewsData } = useQuery({
+    queryKey: ['product-reviews', product.id],
+    queryFn: () => getProductReviews({ product: product.id, page_size: 8 }),
+  });
+  const productReviews = reviewsData?.results ?? [];
+
   const stores: Store[] = storesData?.results ?? [];
+  const reviewsCount = Number(product.reviews_count ?? 0);
+  const ratingValue = Number(product.rating ?? 0);
 
   const stockList = product.stock ?? [];
   // ONEC-010: суммируем серии одного магазина (на случай сырых строк без агрегации API).
@@ -178,15 +188,21 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
           </div>
 
           <div className="w-full min-w-0 max-w-full overflow-hidden rounded-[32px] border border-border bg-white p-4 sm:p-7 lg:w-auto lg:p-10">
-            <div className="mb-3 flex items-center gap-1 text-sm text-zinc-800">
-              <Star className="h-4 w-4 fill-zinc-900 text-zinc-900" />
-              <Star className="h-4 w-4 fill-zinc-900 text-zinc-900" />
-              <Star className="h-4 w-4 fill-zinc-900 text-zinc-900" />
-              <Star className="h-4 w-4 fill-zinc-900 text-zinc-900" />
-              <Star className="h-4 w-4 fill-zinc-900 text-zinc-900" />
-              <span className="ml-1 text-xs text-foreground-muted">
-                {product.reviews_count} отзывов
-              </span>
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-zinc-800">
+              {reviewsCount > 0 ? (
+                <>
+                  <ProductRatingStars value={ratingValue} />
+                  <span className="text-sm font-medium text-foreground">
+                    {ratingValue.toFixed(1)}
+                  </span>
+                  <span className="text-xs text-foreground-muted">
+                    {reviewsCount}{' '}
+                    {reviewsCount === 1 ? 'оценка' : reviewsCount < 5 ? 'оценки' : 'оценок'}
+                  </span>
+                </>
+              ) : (
+                <span className="text-xs text-foreground-muted">Пока нет оценок</span>
+              )}
             </div>
 
             <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
@@ -299,6 +315,41 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
 
         <ProductSpecsTable product={product} />
         <ProductTabs product={product} />
+
+        <section className="mt-10">
+          <h2 className="mb-3 text-lg font-semibold text-foreground">Оценки покупателей</h2>
+          {productReviews.length === 0 ? (
+            <p className="text-sm text-foreground-muted">
+              Оценок пока нет. Оставить оценку можно в карточке выполненного заказа.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {productReviews.map(review => (
+                <li
+                  key={review.id}
+                  className="rounded-2xl border border-border bg-white p-4"
+                >
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <ProductRatingStars value={review.rating} size="sm" />
+                    <span className="text-sm font-medium text-foreground">
+                      {review.author_display || review.name || 'Покупатель'}
+                    </span>
+                    {review.is_verified_purchase ? (
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                        Покупка подтверждена
+                      </span>
+                    ) : null}
+                  </div>
+                  {review.comment?.trim() ? (
+                    <p className="text-sm text-foreground-muted">{review.comment}</p>
+                  ) : (
+                    <p className="text-sm text-foreground-subtle">Без комментария</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         {productStores.length > 0 && (
           <section className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">

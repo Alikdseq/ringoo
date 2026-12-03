@@ -490,11 +490,17 @@ export function ProductCard({
 
             <div className="mt-3 flex items-center justify-between gap-2 text-sm">
               <span className="flex items-center gap-1">
-                <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
-                <span className="text-foreground-muted">
-                  {product.rating.toFixed(1)}{' '}
-                  <span className="text-foreground-subtle">({product.reviews_count})</span>
-                </span>
+                {product.reviews_count > 0 ? (
+                  <>
+                    <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                    <span className="text-foreground-muted">
+                      {Number(product.rating || 0).toFixed(1)}{' '}
+                      <span className="text-foreground-subtle">({product.reviews_count})</span>
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-foreground-subtle">Нет оценок</span>
+                )}
               </span>
               {typeof product.available_quantity_total === 'number' ? (
                 <span

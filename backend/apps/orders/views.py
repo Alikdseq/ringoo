@@ -28,6 +28,7 @@ from config.throttling import (
     OrderRateAnonThrottle,
     OrderTrackAnonThrottle,
     OrderTrackByNumberThrottle,
+    ReviewCreateUserThrottle,
 )
 
 from .models import ManagerRating, Order, OrderItem
@@ -38,6 +39,8 @@ from .serializers import (
     OrderSerializer,
 )
 from .tasks import send_order_notifications
+
+_ORDER_ITEM_PREFETCH = ("items__product_review", "items__product", "items__color")
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +105,11 @@ class OrderListCreateView(APIView):
     def get(self, request):
         # SEC-001: staff не получает «все заказы» через customer API —
         # чужие заказы только через /api/v1/admin/orders/ (MFA + группа).
-        qs = Order.objects.prefetch_related("items", "manager_rating", "payments").filter(user=request.user)
+        qs = Order.objects.prefetch_related(
+            *_ORDER_ITEM_PREFETCH,
+            "manager_rating",
+            "payments",
+        ).filter(user=request.user)
 
         # Фильтр по статусу
         status_filter = request.query_params.get("status", "").strip()
@@ -397,11 +404,13 @@ class OrderDetailView(RetrieveAPIView):
 
     permission_classes = [IsAuthenticated]
     serializer_class = OrderSerializer
-    queryset = Order.objects.prefetch_related("items", "payments")
+    queryset = Order.objects.prefetch_related(*_ORDER_ITEM_PREFETCH, "payments")
 
     def get_queryset(self):
         # SEC-001: без staff-bypass
-        return Order.objects.prefetch_related("items", "payments").filter(user=self.request.user)
+        return Order.objects.prefetch_related(*_ORDER_ITEM_PREFETCH, "payments").filter(
+            user=self.request.user
+        )
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -835,6 +844,99 @@ class OrderRateView(APIView):
 
         return Response(
             ManagerRatingSerializer(manager_rating).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class OrderProductRateView(APIView):
+    """
+    POST /api/v1/orders/product-rate/ — оценка товара из позиции завершённого заказа.
+    Только владелец заказа; один order_item — одна оценка; сразу публикуется.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ReviewCreateUserThrottle]
+
+    def post(self, request):
+        from django.db import IntegrityError
+
+        from apps.content.models import Review
+        from apps.content.serializers import ProductRatingCreateSerializer
+
+        ser = ProductRatingCreateSerializer(data=request.data)
+        if not ser.is_valid():
+            return Response(ser.errors, status=status.HTTP_400_BAD_REQUEST)
+        data = ser.validated_data
+        order_item_id = data["order_item_id"]
+        rating = data["rating"]
+        comment = data.get("comment") or ""
+
+        with transaction.atomic():
+            item = (
+                OrderItem.objects.select_for_update()
+                .select_related("order", "product")
+                .filter(pk=order_item_id, order__user=request.user)
+                .first()
+            )
+            if item is None:
+                return Response(
+                    {"detail": "Позиция заказа не найдена или нет прав для оценки."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            order = item.order
+            if order.is_cancelled():
+                return Response(
+                    {"detail": "Нельзя оценить товар из отменённого заказа."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not order.is_fulfilled():
+                return Response(
+                    {
+                        "detail": (
+                            "Оценить товар можно только после выполнения заказа "
+                            "(статус «Завершён» / получен)."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if item.product_id is None:
+                return Response(
+                    {"detail": "У этой позиции нет связанного товара для оценки."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if Review.objects.filter(order_item_id=item.id).exists():
+                return Response(
+                    {"detail": "Оценка для этой позиции уже отправлена."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            display_name = (request.user.get_full_name() or "").strip()
+            if not display_name:
+                display_name = (
+                    getattr(request.user, "first_name", "") or getattr(request.user, "username", "") or ""
+                ).strip()
+
+            try:
+                review = Review.objects.create(
+                    product_id=item.product_id,
+                    user=request.user,
+                    order_item=item,
+                    name=display_name[:255],
+                    rating=rating,
+                    comment=comment,
+                    is_approved=True,
+                    is_verified_purchase=True,
+                )
+            except IntegrityError:
+                return Response(
+                    {"detail": "Оценка для этой позиции уже отправлена."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        from apps.content.serializers import ReviewSerializer
+
+        return Response(
+            ReviewSerializer(review).data,
             status=status.HTTP_201_CREATED,
         )
 

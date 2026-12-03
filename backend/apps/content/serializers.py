@@ -134,25 +134,36 @@ class NewsListSerializer(serializers.ModelSerializer):
 
 class ReviewSerializer(serializers.ModelSerializer):
     """
-    Публичное чтение отзыва (SEC-002): без email.
-    Email принимается только при create через ReviewCreateSerializer.
+    Публичное чтение отзыва (SEC-002): без email и без идентификаторов заказа.
     """
+
+    author_display = serializers.SerializerMethodField()
 
     class Meta:
         model = Review
         fields = (
             "id",
             "product",
-            "user",
             "name",
+            "author_display",
             "rating",
             "comment",
-            "is_approved",
             "is_verified_purchase",
             "created_at",
-            "updated_at",
         )
         read_only_fields = fields
+
+    def get_author_display(self, obj) -> str:
+        if obj.name and obj.name.strip():
+            return obj.name.strip()
+        user = obj.user
+        if user is None:
+            return "Покупатель"
+        for attr in ("first_name", "username"):
+            value = getattr(user, attr, None)
+            if value and str(value).strip():
+                return str(value).strip()
+        return "Покупатель"
 
 
 class PageGalleryImageSerializer(serializers.ModelSerializer):
@@ -204,12 +215,12 @@ class VideoReviewSerializer(serializers.ModelSerializer):
         return absolute_media_url(self.context.get("request"), obj.poster.url)
 
 
-class ReviewCreateSerializer(serializers.ModelSerializer):
-    """Создание отзыва (публичный или от пользователя)."""
+class ProductRatingCreateSerializer(serializers.Serializer):
+    """Создание оценки товара из позиции завершённого заказа."""
 
-    class Meta:
-        model = Review
-        fields = ("product", "name", "email", "rating", "comment")
+    order_item_id = serializers.UUIDField()
+    rating = serializers.IntegerField()
+    comment = serializers.CharField(required=False, allow_blank=True, default="")
 
     def validate_rating(self, value):
         if value not in (1, 2, 3, 4, 5):
@@ -217,6 +228,6 @@ class ReviewCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate_comment(self, value):
-        if not (value and value.strip()):
-            raise serializers.ValidationError("Текст отзыва обязателен.")
+        if value is None:
+            return ""
         return value.strip()

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import {
@@ -755,6 +756,9 @@ function ReviewsTab() {
   const [managerPage, setManagerPage] = useState(1);
   const [productPage, setProductPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<'all' | 'approved' | 'pending'>('all');
+  const [ratingFilter, setRatingFilter] = useState<'all' | '1' | '2' | '3' | '4' | '5'>('all');
+  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
 
   const {
     data: managerData,
@@ -772,12 +776,19 @@ function ReviewsTab() {
     isError: productError,
     refetch: refetchProducts,
   } = useQuery({
-    queryKey: ['admin', 'content', 'reviews', { page: productPage, statusFilter }],
+    queryKey: [
+      'admin',
+      'content',
+      'reviews',
+      { page: productPage, statusFilter, ratingFilter, search },
+    ],
     queryFn: () =>
       getAdminReviews({
         page: productPage,
         is_approved:
           statusFilter === 'all' ? undefined : statusFilter === 'approved' ? 'true' : 'false',
+        rating: ratingFilter === 'all' ? undefined : ratingFilter,
+        search: search || undefined,
       }),
   });
 
@@ -923,18 +934,61 @@ function ReviewsTab() {
       <div className="space-y-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-900">Отзывы о товарах</h2>
-            <p className="text-xs text-zinc-500">Модерация и удаление отзывов каталога.</p>
+            <h2 className="text-sm font-semibold text-zinc-900">Оценки товаров</h2>
+            <p className="text-xs text-zinc-500">
+              Оценки из завершённых заказов. Удаление пересчитывает рейтинг на витрине.
+            </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <input
+              value={searchInput}
+              onChange={e => setSearchInput(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  setProductPage(1);
+                  setSearch(searchInput.trim());
+                }
+              }}
+              placeholder="Товар, пользователь, заказ"
+              className="min-w-[180px] rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setProductPage(1);
+                setSearch(searchInput.trim());
+              }}
+            >
+              Найти
+            </Button>
             <select
-              value={statusFilter}
-              onChange={e => setStatusFilter(e.target.value as 'all' | 'approved' | 'pending')}
+              value={ratingFilter}
+              onChange={e => {
+                setProductPage(1);
+                setRatingFilter(e.target.value as typeof ratingFilter);
+              }}
               className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
             >
-              <option value="all">Все</option>
-              <option value="approved">Одобренные</option>
-              <option value="pending">На модерации</option>
+              <option value="all">Все оценки</option>
+              <option value="5">5 ★</option>
+              <option value="4">4 ★</option>
+              <option value="3">3 ★</option>
+              <option value="2">2 ★</option>
+              <option value="1">1 ★</option>
+            </select>
+            <select
+              value={statusFilter}
+              onChange={e => {
+                setProductPage(1);
+                setStatusFilter(e.target.value as 'all' | 'approved' | 'pending');
+              }}
+              className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
+            >
+              <option value="all">Все статусы</option>
+              <option value="approved">Опубликованные</option>
+              <option value="pending">Скрытые</option>
             </select>
             <Button type="button" variant="outline" size="sm" onClick={() => refetchProducts()}>
               <RefreshCw className="mr-2 h-4 w-4" />
@@ -949,18 +1003,20 @@ function ReviewsTab() {
               <Loading />
             </div>
           ) : productError ? (
-            <div className="p-4 text-sm text-red-600">Не удалось загрузить отзывы о товарах.</div>
+            <div className="p-4 text-sm text-red-600">Не удалось загрузить оценки товаров.</div>
           ) : productItems.length === 0 ? (
-            <div className="p-4 text-sm text-zinc-500">Отзывы по текущему фильтру не найдены.</div>
+            <div className="p-4 text-sm text-zinc-500">Оценки по текущему фильтру не найдены.</div>
           ) : (
             <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-              <table className="w-full min-w-[800px] text-sm">
+              <table className="w-full min-w-[980px] text-sm">
                 <thead>
                   <tr className="border-b border-zinc-200 bg-zinc-50 text-xs uppercase text-zinc-500">
+                    <th className="px-3 py-2 text-left">Товар</th>
                     <th className="px-3 py-2 text-left">Автор</th>
-                    <th className="px-3 py-2 text-left">Рейтинг</th>
-                    <th className="px-3 py-2 text-left">Текст</th>
-                    <th className="px-3 py-2 text-left">Статус</th>
+                    <th className="px-3 py-2 text-left">Оценка</th>
+                    <th className="px-3 py-2 text-left">Комментарий</th>
+                    <th className="px-3 py-2 text-left">Заказ</th>
+                    <th className="px-3 py-2 text-left">Покупка</th>
                     <th className="px-3 py-2 text-left">Дата</th>
                     <th className="px-3 py-2 text-right">Действия</th>
                   </tr>
@@ -968,38 +1024,72 @@ function ReviewsTab() {
                 <tbody>
                   {productItems.map(review => {
                     const created = formatRuDateTime(review.created_at);
+                    const author = review.author_name || review.name || '—';
                     return (
                       <tr key={review.id} className="border-b border-zinc-100 last:border-0">
-                        <td className="px-3 py-2 text-sm text-zinc-900">{review.name}</td>
-                        <td className="px-3 py-2 text-xs text-zinc-600">{review.rating}</td>
-                        <td className="px-3 py-2 text-xs text-zinc-700">{review.comment}</td>
+                        <td className="px-3 py-2 text-sm text-zinc-900">
+                          {review.product_slug ? (
+                            <Link
+                              href={`/products/${review.product_slug}`}
+                              className="text-[var(--color-brand)] hover:underline"
+                              target="_blank"
+                            >
+                              {review.product_title || review.product}
+                            </Link>
+                          ) : (
+                            review.product_title || review.product
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-zinc-700">{author}</td>
+                        <td className="px-3 py-2 text-xs text-zinc-600">{review.rating} ★</td>
+                        <td className="max-w-[260px] px-3 py-2 text-xs text-zinc-700">
+                          {review.comment?.trim() || '—'}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-zinc-600">
+                          {review.order_id ? (
+                            <Link
+                              href={`/admin/orders?search=${encodeURIComponent(review.order_number || review.order_id)}`}
+                              className="hover:underline"
+                            >
+                              {review.order_number || review.order_id.slice(0, 8)}
+                            </Link>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-xs">
-                          {review.is_approved ? (
+                          {review.is_verified_purchase ? (
                             <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                              Одобрен
+                              Да
                             </span>
                           ) : (
                             <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-zinc-500">
-                              На модерации
+                              Нет
                             </span>
                           )}
                         </td>
                         <td className="px-3 py-2 text-xs text-zinc-600">{created}</td>
                         <td className="space-x-3 px-3 py-2 text-right text-xs">
-                          <button
-                            type="button"
-                            className="text-[var(--color-brand)] hover:underline"
-                            onClick={() => approveMutation.mutate(review)}
-                            disabled={approveMutation.isPending}
-                          >
-                            {review.is_approved ? 'Отклонить' : 'Одобрить'}
-                          </button>
+                          {!review.is_approved ? (
+                            <button
+                              type="button"
+                              className="text-[var(--color-brand)] hover:underline"
+                              onClick={() => approveMutation.mutate(review)}
+                              disabled={approveMutation.isPending}
+                            >
+                              Опубликовать
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             className="text-red-600 hover:underline"
                             disabled={deleteProductMutation.isPending}
                             onClick={() => {
-                              if (window.confirm('Удалить отзыв о товаре?')) {
+                              if (
+                                window.confirm(
+                                  'Удалить эту оценку товара? Рейтинг на витрине будет пересчитан.'
+                                )
+                              ) {
                                 deleteProductMutation.mutate(review.id);
                               }
                             }}

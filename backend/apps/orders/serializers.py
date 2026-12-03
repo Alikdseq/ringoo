@@ -4,6 +4,7 @@
 
 from decimal import Decimal
 
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from apps.products.models import Product
@@ -13,8 +14,18 @@ from .delivery_address import normalize_delivery_address
 from .models import ManagerRating, Order, OrderItem
 
 
+def _order_item_product_review(obj: OrderItem):
+    try:
+        return obj.product_review
+    except ObjectDoesNotExist:
+        return None
+
+
 class OrderItemSerializer(serializers.ModelSerializer):
-    """Позиция заказа: snapshot + цвет (FUNC-011)."""
+    """Позиция заказа: snapshot + цвет (FUNC-011) + оценка товара."""
+
+    product_review = serializers.SerializerMethodField()
+    can_rate_product = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
@@ -29,8 +40,29 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "color_label",
             "color_slug",
             "color_hex",
+            "product_review",
+            "can_rate_product",
         )
         read_only_fields = fields
+
+    def get_product_review(self, obj):
+        review = _order_item_product_review(obj)
+        if review is None:
+            return None
+        return {
+            "id": str(review.id),
+            "rating": review.rating,
+            "comment": review.comment or "",
+            "created_at": review.created_at.isoformat() if review.created_at else None,
+        }
+
+    def get_can_rate_product(self, obj) -> bool:
+        order = obj.order
+        if order is None or not order.is_fulfilled():
+            return False
+        if obj.product_id is None:
+            return False
+        return _order_item_product_review(obj) is None
 
 
 class OrderSerializer(serializers.ModelSerializer):

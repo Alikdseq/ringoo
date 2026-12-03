@@ -82,6 +82,13 @@ export function buildRootMetadata(): Metadata {
       template: `%s ${SEO_BRAND_SUFFIX}`,
     },
     description: 'Интернет-магазин электроники Ringoo во Владикавказе и Северной Осетии.',
+    icons: {
+      icon: [
+        { url: '/favicon.ico', sizes: 'any' },
+        { url: '/icon.png', type: 'image/png', sizes: '512x512' },
+      ],
+      apple: [{ url: '/apple-icon.png', sizes: '180x180', type: 'image/png' }],
+    },
     openGraph: {
       siteName: SEO_BRAND,
       locale: 'ru_RU',

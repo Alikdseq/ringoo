@@ -170,6 +170,34 @@ export async function submitOrderRating(
   return data;
 }
 
+export interface SubmitProductRatingPayload {
+  order_item_id: string;
+  rating: number;
+  comment?: string;
+}
+
+export interface ProductRatingResponse {
+  id: string;
+  product: string;
+  name: string;
+  author_display?: string;
+  rating: number;
+  comment: string;
+  is_verified_purchase: boolean;
+  created_at: string;
+}
+
+/** Оценка товара из позиции завершённого заказа. */
+export async function submitProductRating(
+  payload: SubmitProductRatingPayload
+): Promise<ProductRatingResponse> {
+  const { data } = await apiClient.post<ProductRatingResponse>(
+    '/orders/product-rate/',
+    payload
+  );
+  return data;
+}
+
 /**
  * Проверка статуса заказа по номеру и телефону (гостевой заказ). Без авторизации.
  */

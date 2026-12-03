@@ -115,8 +115,8 @@ Content-Type: application/json
 - `GET /api/v1/content/articles/{slug}/` - Детали статьи
 - `GET /api/v1/content/news/` - Список новостей
 - `GET /api/v1/content/news/{slug}/` - Детали новости
-- `GET /api/v1/content/reviews/` - Список отзывов
-- `POST /api/v1/content/reviews/` - Создать отзыв
+- `GET /api/v1/content/reviews/` - Список опубликованных отзывов на товары (`?product=`)
+- `POST /api/v1/orders/product-rate/` - Оценка товара из позиции завершённого заказа (auth)
 - `GET /api/v1/content/page-gallery/?placement=stores_hero|about_hero` - Галерея hero-блока страниц «Магазины» / «О нас»
 - `GET /api/v1/content/video-reviews/` - Активные видеоотзывы для главной
 

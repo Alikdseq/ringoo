@@ -69,7 +69,9 @@ class Sec002PublicReviewsTests(TestCase):
         resp = self.client.get(self.url, {"is_approved": "true"})
         self.assertEqual(resp.status_code, 200)
         results = resp.json().get("results", resp.json())
-        self.assertTrue(all(r.get("is_approved") for r in results))
+        ids = {r["id"] for r in results}
+        self.assertIn(str(self.approved.id), ids)
+        self.assertNotIn(str(self.pending.id), ids)
 
     def test_invalid_is_approved_param_safe(self):
         resp = self.client.get(self.url, {"is_approved": "maybe"})
@@ -128,9 +130,11 @@ class Sec002PublicReviewsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         results = body.get("results", body)
-        self.assertTrue(all(r.get("is_approved") for r in results))
+        # Публичный serializer не отдаёт is_approved; важнее — нет pending email.
+        self.assertTrue(all("email" not in r for r in results))
         raw = resp.content.decode()
         self.assertNotIn("h0@ex.com", raw)
+        self.assertNotIn("hidden0", raw)
 
     def test_admin_list_can_see_email_and_pending(self):
         Group.objects.get_or_create(name=RINGOO_GROUP_CONTENT)
