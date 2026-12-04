@@ -206,7 +206,7 @@ export async function fetchProductsServer(
   );
 }
 
-/** Элемент ответа автодополнения: id, title, slug, sku, price, image (URL). */
+/** Элемент ответа автодополнения: id, title, slug, sku, price, is_serial, image (URL). */
 export interface ProductAutocompleteItem {
   id: string;
   title: string;
@@ -215,6 +215,8 @@ export interface ProductAutocompleteItem {
   price: string;
   cash_price?: string;
   non_cash_price?: string;
+  /** Серийный товар (наценка 20% на безнал) — ProductAutocompleteSerializer.is_serial. */
+  is_serial: boolean;
   image: string | null;
 }
 

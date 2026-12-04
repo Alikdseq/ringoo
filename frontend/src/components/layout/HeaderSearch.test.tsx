@@ -18,6 +18,7 @@ vi.mock('@/lib/api/services/products.service', () => ({
       slug: 'iphone-15',
       price: '100000',
       non_cash_price: '120000',
+      is_serial: true,
       image: null,
     },
   ]),
