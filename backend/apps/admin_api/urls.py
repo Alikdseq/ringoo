@@ -108,6 +108,11 @@ urlpatterns = [
     path("orders/", orders.OrderAdminListView.as_view(), name="order-list"),
     path("orders/export/", orders.OrderAdminExportView.as_view(), name="order-export"),
     path("orders/<uuid:pk>/", orders.OrderAdminUpdateView.as_view(), name="order-update"),
+    path(
+        "orders/<uuid:pk>/confirm-arrival/",
+        orders.OrderAdminConfirmArrivalView.as_view(),
+        name="order-confirm-arrival",
+    ),
     path("products/", products.ProductAdminListView.as_view(), name="product-list"),
     path("products/create/", products.ProductAdminCreateView.as_view(), name="product-create"),
     path("products/<uuid:pk>/", products.ProductAdminDetailView.as_view(), name="product-detail"),

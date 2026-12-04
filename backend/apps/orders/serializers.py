@@ -26,6 +26,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
     product_review = serializers.SerializerMethodField()
     can_rate_product = serializers.SerializerMethodField()
+    source_store_name = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
@@ -40,10 +41,18 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "color_label",
             "color_slug",
             "color_hex",
+            "source_store",
+            "source_store_name",
             "product_review",
             "can_rate_product",
         )
         read_only_fields = fields
+
+    def get_source_store_name(self, obj) -> str | None:
+        store = getattr(obj, "source_store", None)
+        if store is None:
+            return None
+        return store.name
 
     def get_product_review(self, obj):
         review = _order_item_product_review(obj)
@@ -74,6 +83,8 @@ class OrderSerializer(serializers.ModelSerializer):
     can_cancel = serializers.SerializerMethodField()
     payment_status = serializers.SerializerMethodField()
     display_status = serializers.SerializerMethodField()
+    store_name = serializers.SerializerMethodField()
+    transfer_quantity = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -86,10 +97,14 @@ class OrderSerializer(serializers.ModelSerializer):
             "delivery_type",
             "delivery_address",
             "store",
+            "store_name",
             "payment_type",
             "status",
             "closure_result",
             "display_status",
+            "transfer_state",
+            "transfer_arrived_at",
+            "transfer_quantity",
             "total_amount",
             "delivery_cost",
             "bonus_used",
@@ -105,6 +120,21 @@ class OrderSerializer(serializers.ModelSerializer):
             "payment_status",
         )
         read_only_fields = fields
+
+    def get_store_name(self, obj) -> str | None:
+        store = getattr(obj, "store", None)
+        if store is None:
+            return None
+        return store.name
+
+    def get_transfer_quantity(self, obj) -> int:
+        pickup_id = obj.store_id
+        total = 0
+        for item in obj.items.all():
+            source_id = getattr(item, "source_store_id", None) or pickup_id
+            if pickup_id and source_id and source_id != pickup_id:
+                total += int(item.quantity)
+        return total
 
     def get_has_rating(self, obj):
         return hasattr(obj, "manager_rating") and obj.manager_rating is not None
@@ -292,8 +322,8 @@ class OrderCreateSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"store": "Для самовывоза укажите магазин."})
 
         if store:
-            # is_warehouse — только клиентская метка («Склад»/Apple Room), заказ разрешён.
-            if not Store.objects.filter(pk=store, is_active=True).exists():
+            # Внутренний склад (is_warehouse) нельзя выбрать как место самовывоза / комплектации.
+            if not Store.objects.filter(pk=store, is_active=True, is_warehouse=False).exists():
                 raise serializers.ValidationError({"store": "Магазин не найден или недоступен для заказа."})
 
         items = attrs.get("items") or []
@@ -344,8 +374,10 @@ class OrderCreateSerializer(serializers.Serializer):
                     )
                 base_unit = Decimal(p.price)
 
-            # Наценка по способу оплаты — только от базовой цены каталога (идемпотентно).
-            unit = unit_price_for_payment(base_unit, payment_type)
+            # Наценка по способу оплаты — только для серийных, от базовой цены каталога.
+            unit = unit_price_for_payment(
+                base_unit, payment_type, is_serial=bool(p.is_serial)
+            )
 
             expected = item.get("expected_unit_price")
             if expected is not None and Decimal(expected) != unit:

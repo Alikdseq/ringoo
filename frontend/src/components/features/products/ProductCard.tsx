@@ -411,9 +411,9 @@ export function ProductCard({
             )}
           </div>
 
-          <div className="flex flex-1 flex-col px-6 pb-6 pt-5">
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="line-clamp-2 min-w-0 flex-1 text-[17px] font-semibold leading-snug text-foreground sm:text-[18px]">
+          <div className="flex min-w-0 flex-1 flex-col px-6 pb-6 pt-5">
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <h3 className="line-clamp-2 min-w-0 flex-1 overflow-hidden break-words text-[17px] font-semibold leading-snug text-foreground sm:text-[18px]">
                 {product.title}
               </h3>
               <motion.div className="hidden shrink-0 flex-row-reverse items-center gap-2 md:flex">
@@ -449,11 +449,12 @@ export function ProductCard({
                 </motion.div>
               </motion.div>
             </div>
-            <div className="mt-3 flex items-start justify-between gap-3">
+            <div className="mt-3 flex min-w-0 items-start justify-between gap-3">
               <DualPrice
                 cashPrice={displayPrice.cash_price}
                 nonCashPrice={displayPrice.non_cash_price}
                 size="card"
+                className="min-w-0 flex-1"
               />
               <div className="flex shrink-0 flex-col gap-2 md:hidden">
                 <motion.div

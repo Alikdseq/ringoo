@@ -20,7 +20,7 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('@/lib/api/services/stores.service', () => ({
   getStores: vi.fn(async () => []),
-  getProductStock: vi.fn(async () => ({ results: [] })),
+  getProductStock: vi.fn(async () => ({ results: [], internalWarehouseAvailable: 0 })),
 }));
 
 import CheckoutPage from './page';

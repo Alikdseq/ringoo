@@ -49,10 +49,10 @@ class Store(models.Model):
     )
     is_warehouse = models.BooleanField(
         default=False,
-        verbose_name="Склад (метка для клиентов)",
+        verbose_name="Внутренний склад",
         help_text=(
-            "True для точек вроде Apple Room / «Склад»: для клиента показывается как склад, "
-            "но это полноценная точка — остатки, корзина и заказ учитываются как у магазина."
+            "True для внутреннего склада (например tech-sklad): скрыт из публичного списка "
+            "магазинов, карты и самовывоза; остатки и 1С продолжают учитывать точку."
         ),
     )
     address = models.CharField(max_length=500, verbose_name="Адрес")
@@ -316,12 +316,14 @@ class Stock(models.Model):
 
     @classmethod
     def public_stock_rows_from_prefetched(cls, rows, *, product_id) -> list[dict]:
-        """Агрегация серий по магазинам из prefetch (ONEC-010, без доп. SQL)."""
+        """Агрегация серий по розничным магазинам из prefetch (ONEC-010, без доп. SQL)."""
         buckets: dict[str, dict] = {}
         order: list[str] = []
         for row in rows:
             store = getattr(row, "store", None)
             if store is not None and not getattr(store, "is_active", True):
+                continue
+            if store is not None and getattr(store, "is_warehouse", False):
                 continue
             sid = str(row.store_id)
             if sid not in buckets:
@@ -357,12 +359,18 @@ class Stock(models.Model):
     @classmethod
     def aggregated_public_stock_for_product(cls, product_id) -> list[dict]:
         """
-        ONEC-010: одна строка на активный магазин с суммой quantity / available
-        по всем сериям. Порядок: city, name.
+        ONEC-010: одна строка на активный розничный магазин с суммой quantity /
+        available по всем сериям. Порядок: city, name.
+        Внутренний склад (is_warehouse) скрыт из построчного наличия;
+        его остаток учитывается отдельно через available_quantity_retail.
         Только магазины с available_quantity > 0.
         """
         qs = (
-            cls.objects.filter(product_id=product_id, store__is_active=True)
+            cls.objects.filter(
+                product_id=product_id,
+                store__is_active=True,
+                store__is_warehouse=False,
+            )
             .select_related("store")
             .order_by("store__city", "store__name", "onec_series_id", "pk")
         )

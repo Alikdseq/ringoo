@@ -4,9 +4,10 @@
   "checked_at": "2026-12-01",
   "notes": [
     "Coordinates are latitude/longitude (WGS84); project/Yandex JS API use [lat, lon].",
-    "Identification is by slug only (kosta-199 slug kept; public address/name become Коста, 201).",
+    "Identification is by slug only.",
     "tech-sklad: no street address — coordinates omitted; excluded from public store maps.",
-    "Kosta 201 verified on Yandex org https://yandex.ru/maps/org/ringoo/243539305849/ (ll=44.666319,43.032086)."
+    "kosta-199 public address is просп. Коста, 199. Coordinates previously verified for Коста, 201 (43.032086, 44.666319) must NOT be reused until 199 is confirmed.",
+    "For kosta-199 without confirmed coords: show text address + Yandex Maps search link, no map marker claiming exact point."
   ],
   "stores": [
     {
@@ -83,15 +84,16 @@
     },
     {
       "slug": "kosta-199",
-      "name": "Коста, 201",
+      "name": "Коста, 199",
       "city": "Владикавказ",
-      "address": "ул. Коста, 201",
-      "latitude": "43.032086",
-      "longitude": "44.666319",
-      "yandex_org_id": "243539305849",
-      "yandex_url": "https://yandex.ru/maps/org/ringoo/243539305849/",
-      "verified_label": "Ringoo, просп. Коста, 201, Владикавказ",
-      "status": "confirmed"
+      "address": "просп. Коста, 199",
+      "latitude": null,
+      "longitude": null,
+      "yandex_org_id": null,
+      "yandex_url": "https://yandex.ru/maps/?text=%D0%92%D0%BB%D0%B0%D0%B4%D0%B8%D0%BA%D0%B0%D0%B2%D0%BA%D0%B0%D0%B7%2C%20%D0%BF%D1%80%D0%BE%D1%81%D0%BF.%20%D0%9A%D0%BE%D1%81%D1%82%D0%B0%2C%20199",
+      "verified_label": "Ringoo, просп. Коста, 199, Владикавказ",
+      "status": "pending_verified_coords",
+      "reason": "Public address is 199; do not reuse Kosta 201 coordinates (43.032086, 44.666319) until 199 point is confirmed."
     },
     {
       "slug": "kosta-288",

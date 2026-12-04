@@ -72,8 +72,10 @@ export interface Product {
   old_price: string | null;
   /** Цена при оплате наличными = price (1С). */
   cash_price?: string;
-  /** Цена при безналичной оплате = price × 1.20. */
+  /** Безнал: серийный = price × 1.20; несерийный = price. */
   non_cash_price?: string;
+  /** Серийный товар (подтверждён seriesID из 1С). */
+  is_serial?: boolean;
   rating: number;
   reviews_count: number;
   category: Category;
@@ -234,11 +236,16 @@ export interface OrderItem {
   color_label?: string;
   color_slug?: string;
   color_hex?: string;
+  /** Склад/магазин, где зарезервирован товар (может отличаться от точки выдачи). */
+  source_store?: string | null;
+  source_store_name?: string | null;
   /** Оценка товара по этой позиции (если уже оставлена). */
   product_review?: OrderItemProductReview | null;
   /** Можно ли оценить товар (сервер: заказ выполнен и оценки ещё нет). */
   can_rate_product?: boolean;
 }
+
+export type OrderTransferState = 'none' | 'awaiting_arrival' | 'arrived';
 
 export interface Order {
   id: string;
@@ -249,12 +256,17 @@ export interface Order {
   delivery_type: string;
   delivery_address: Record<string, unknown>;
   store: string | null;
+  store_name?: string | null;
   payment_type: string;
   status: string;
   /** Для status=closed: completed | cancelled */
   closure_result?: string | null;
   /** Удобный код для UI: completed/cancelled/ready/... */
   display_status?: string;
+  /** Перемещение со внутреннего склада в магазин выдачи. */
+  transfer_state?: OrderTransferState;
+  transfer_arrived_at?: string | null;
+  transfer_quantity?: number;
   total_amount: string;
   delivery_cost: string;
   bonus_used: string;

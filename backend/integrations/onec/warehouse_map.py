@@ -68,7 +68,7 @@ CONFIRMED_WAREHOUSES: tuple[ConfirmedWarehouse, ...] = (
     ConfirmedWarehouse(
         warehouse_id="bd718455-cea9-11f0-82e3-00155d01c802",
         onec_name="Коста 199",
-        ringoo_label="Коста, 201",
+        ringoo_label="Коста, 199",
         is_warehouse=False,
         suggested_slug="kosta-199",
     ),
@@ -83,7 +83,7 @@ CONFIRMED_WAREHOUSES: tuple[ConfirmedWarehouse, ...] = (
         warehouse_id="63f7e17d-cea9-11f0-82e3-00155d01c802",
         onec_name="Склад",
         ringoo_label="Склад",
-        is_warehouse=True,  # метка для клиентов; точка участвует в наличии/заказе
+        is_warehouse=True,  # внутренний склад: скрыт из публичного выбора, остатки/1С учитываются
         suggested_slug="tech-sklad",
     ),
 )

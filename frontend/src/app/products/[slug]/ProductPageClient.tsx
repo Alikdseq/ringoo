@@ -146,6 +146,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
       );
     }
     return stores
+      .filter(store => !store.is_warehouse)
       .map(store => {
         const quantity = byStore.get(store.id);
         // Скрываем нулевой / отсутствующий доступный остаток (резерв, ноль, нет данных).
@@ -369,14 +370,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <p className="font-medium text-foreground">
-                            {store.name}
-                            {store.is_warehouse ? (
-                              <span className="ml-2 text-xs font-normal text-foreground-muted">
-                                склад
-                              </span>
-                            ) : null}
-                          </p>
+                          <p className="font-medium text-foreground">{store.name}</p>
                           <p className="text-xs text-foreground-muted">
                             {store.city}, {store.address}
                           </p>

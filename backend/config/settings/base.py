@@ -514,6 +514,12 @@ ONE_C_ORDER_SYNC_ENABLED = os.getenv("ONE_C_ORDER_SYNC_ENABLED", "").strip().low
 # Store.onec_warehouse_id выбранного магазина заказа. Переменная сохранена
 # только для совместимости env и не используется в sync.
 ONE_C_DEFAULT_WAREHOUSE_ID = os.getenv("ONE_C_DEFAULT_WAREHOUSE_ID", "").strip()
+# Аддитивное расширение payload: pickupStore + sourceWarehouseId на строках
+# и блок reserveAllocations. По умолчанию ВЫКЛ — включать только после
+# подтверждения специалиста 1С (не меняет смысл верхнего warehouseId).
+ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED = os.getenv(
+    "ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED", ""
+).strip().lower() in ("1", "true", "yes", "on")
 # Ограниченные повторы при сети/500 (не для 400/409/422).
 ONE_C_ORDER_SYNC_MAX_ATTEMPTS = int(os.getenv("ONE_C_ORDER_SYNC_MAX_ATTEMPTS", "5"))
 # Входящий webhook 1С → сайт (X-OneC-Token). Пусто = endpoint закрыт (503).

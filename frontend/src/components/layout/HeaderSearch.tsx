@@ -149,7 +149,7 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                         </span>
                         <span className="shrink-0 whitespace-nowrap text-foreground-muted">
                           {item.price
-                            ? `${Math.round(Number(item.non_cash_price ?? calcNonCashPrice(item.price)))}\u00a0${CURRENCY_SYMBOL}`
+                            ? `${Math.round(Number(item.non_cash_price ?? calcNonCashPrice(item.price, Boolean(item.is_serial))))}\u00a0${CURRENCY_SYMBOL}`
                             : '—'}
                         </span>
                       </button>
@@ -245,7 +245,7 @@ export const HeaderSearch = forwardRef<HeaderSearchHandle, object>(
                                 <p className="truncate font-medium text-foreground">{item.title}</p>
                                 <p className="whitespace-nowrap text-sm text-foreground-muted">
                                   {item.price
-                                    ? `${Math.round(Number(item.non_cash_price ?? calcNonCashPrice(item.price)))}\u00a0${CURRENCY_SYMBOL}`
+                                    ? `${Math.round(Number(item.non_cash_price ?? calcNonCashPrice(item.price, Boolean(item.is_serial))))}\u00a0${CURRENCY_SYMBOL}`
                                     : '—'}
                                 </p>
                               </div>

@@ -10,7 +10,10 @@ vi.mock('@/lib/api/services/stores.service', () => ({
     previous: null,
     results: [],
   }),
-  getProductStock: vi.fn().mockResolvedValue({ quantity: 10, available: true }),
+  getProductStock: vi.fn().mockResolvedValue({
+    results: [],
+    internalWarehouseAvailable: 0,
+  }),
 }));
 
 vi.mock('@/lib/api/services/addresses.service', () => ({

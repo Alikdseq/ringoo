@@ -263,9 +263,15 @@ def inspect_and_maybe_restock(
     store_id=None,
 ) -> ReturnRequest:
     """
-    item_updates: [{return_item_id, condition, restock_qty?}]
+    item_updates: [{return_item_id, condition, restock_qty?, store_id?}]
+
     Restock только для sellable и только через stock_ops.
+    Склад возврата обязан быть указан явно (item.store_id или общий store_id):
+    нельзя молча брать order.store или OrderItem.source_store — физическое
+    поступление может отличаться от источника резерва/точки выдачи.
     """
+    from apps.stores.models import Store
+
     rr = ReturnRequest.objects.select_for_update().get(pk=rr.pk)
     if rr.status not in (
         ReturnRequest.STATUS_INSPECTION,
@@ -287,12 +293,18 @@ def inspect_and_maybe_restock(
             remaining = item.quantity - item.restocked_quantity
             if restock_qty > remaining:
                 raise ValueError("restock_qty превышает доступное")
-            target_store = store_id or rr.order.store_id
+            target_store = upd.get("store_id") or store_id
             if not target_store:
-                raise ValueError("Не указан склад для restock")
+                raise ValueError(
+                    "Укажите store_id склада фактического поступления товара "
+                    "(нельзя выводить склад из order.store или source_store автоматически)."
+                )
+            store = Store.objects.filter(pk=target_store, is_active=True).first()
+            if store is None:
+                raise ValueError("Склад возврата не найден или неактивен")
             stock_ops.restock_at_store(
                 product_id=item.order_item.product_id,
-                store_id=target_store,
+                store_id=store.pk,
                 amount=restock_qty,
                 series_id=item.onec_series_id or "",
                 idempotency_key=f"return_restock:{item.pk}:{item.restocked_quantity + restock_qty}",
@@ -302,6 +314,7 @@ def inspect_and_maybe_restock(
                 source="returns.inspect",
             )
             item.restocked_quantity += restock_qty
+            item.restock_store_id = store.pk
         item.save()
     if any(i.restocked_quantity > 0 for i in rr.items.all()):
         transition_return(rr, ReturnRequest.STATUS_RESTOCKED, actor=actor, message="restock")

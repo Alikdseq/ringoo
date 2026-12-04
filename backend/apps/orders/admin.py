@@ -22,11 +22,12 @@ class OrderItemInline(admin.TabularInline):
         "product_sku",
         "onec_product_code",
         "onec_series_id",
+        "source_store",
         "quantity",
         "price",
         "item_total",
     )
-    readonly_fields = ("item_total", "onec_product_code", "onec_series_id")
+    readonly_fields = ("item_total", "onec_product_code", "onec_series_id", "source_store")
     raw_id_fields = ("product",)
 
 
@@ -38,6 +39,7 @@ class OrderAdmin(admin.ModelAdmin):
         "phone",
         "total_amount",
         "status",
+        "transfer_state",
         "onec_sync_status",
         "delivery_type",
         "payment_type",
@@ -45,6 +47,7 @@ class OrderAdmin(admin.ModelAdmin):
     )
     list_filter = (
         "status",
+        "transfer_state",
         "payment_type",
         "delivery_type",
         "onec_sync_status",
@@ -63,6 +66,10 @@ class OrderAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
         "confirmation_email_sent_at",
+        # Stage 5: перемещение только через confirm-arrival, не через форму Admin.
+        "transfer_state",
+        "transfer_arrived_at",
+        "ready_notified_at",
         "onec_client_id",
         "onec_warehouse_id",
         "onec_document_id",
@@ -91,7 +98,17 @@ class OrderAdmin(admin.ModelAdmin):
 
         old_status = None
         if change and obj.pk:
-            old_status = Order.objects.filter(pk=obj.pk).values_list("status", flat=True).first()
+            # Защита от подмены transfer_* в POST: восстанавливаем из БД.
+            persisted = (
+                Order.objects.filter(pk=obj.pk)
+                .values("status", "transfer_state", "transfer_arrived_at", "ready_notified_at")
+                .first()
+            )
+            if persisted:
+                old_status = persisted["status"]
+                obj.transfer_state = persisted["transfer_state"]
+                obj.transfer_arrived_at = persisted["transfer_arrived_at"]
+                obj.ready_notified_at = persisted["ready_notified_at"]
 
         # INT-001/002: любая смена статуса — через FSM (cancel → release + 1С).
         if change and old_status is not None and obj.status != old_status:

@@ -408,7 +408,7 @@ export function AboutContent() {
                     <p className="text-sm text-foreground-muted">довольных клиентов</p>
                   </div>
                   <div className="rounded-2xl border border-border bg-white/70 px-4 py-3 backdrop-blur">
-                    <p className="text-2xl font-semibold text-foreground">9</p>
+                    <p className="text-2xl font-semibold text-foreground">8</p>
                     <p className="text-sm text-foreground-muted">
                       магазинов во Владикавказе и республике
                     </p>

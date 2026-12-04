@@ -327,7 +327,11 @@ export default function CheckoutPage() {
     let sum = 0;
     for (const item of items) {
       const base = item.price_at_add || item.product.price || '0';
-      const unit = unitPriceForPayment(base, payment.paymentType);
+      const unit = unitPriceForPayment(
+        base,
+        payment.paymentType,
+        Boolean(item.product.is_serial)
+      );
       sum += Number(unit) * item.quantity;
     }
     return sum;
@@ -366,17 +370,26 @@ export default function CheckoutPage() {
       Awaited<ReturnType<typeof getProductStock>>
     >();
     cartProductIds.forEach((id, idx) => {
-      stockByProduct.set(id, stockQueries[idx]?.data ?? []);
+      stockByProduct.set(
+        id,
+        stockQueries[idx]?.data ?? { results: [], internalWarehouseAvailable: 0 }
+      );
     });
     const disabled: string[] = [];
     for (const store of stores) {
       let ok = true;
       for (const [productId, need] of qtyByProduct) {
-        const rows = stockByProduct.get(productId) ?? [];
-        const available = rows
+        const stock = stockByProduct.get(productId);
+        const rows = stock?.results ?? [];
+        const local = rows
           .filter(r => r.store === store.id)
           .reduce((sum, r) => sum + (r.available_quantity ?? 0), 0);
-        if (available < need) {
+        // Stage 5: Ватутина может добирать остаток с внутреннего склада.
+        const withTransfer =
+          store.slug === 'vatutina-33'
+            ? local + (stock?.internalWarehouseAvailable ?? 0)
+            : local;
+        if (withTransfer < need) {
           ok = false;
           break;
         }
@@ -385,6 +398,21 @@ export default function CheckoutPage() {
     }
     return disabled;
   }, [stores, items, stockQueries, cartProductIds]);
+
+  const vatutinaNeedsTransfer = useMemo(() => {
+    const vatutina = stores.find(s => s.slug === 'vatutina-33');
+    if (!vatutina || delivery.storeId !== vatutina.id) return false;
+    if (stockQueries.some(q => q.isLoading || q.isError)) return false;
+    for (const item of items) {
+      const stock = stockQueries[cartProductIds.indexOf(item.product.id)]?.data;
+      const local =
+        stock?.results
+          ?.filter(r => r.store === vatutina.id)
+          .reduce((sum, r) => sum + (r.available_quantity ?? 0), 0) ?? 0;
+      if (local < item.quantity) return true;
+    }
+    return false;
+  }, [stores, delivery.storeId, items, stockQueries, cartProductIds]);
 
   useEffect(() => {
     if (delivery.storeId && storesWithoutFullCartStock.includes(delivery.storeId)) {
@@ -490,7 +518,8 @@ export default function CheckoutPage() {
         color_id: item.color?.id || null,
         expected_unit_price: unitPriceForPayment(
           item.price_at_add || item.product.price || '0',
-          payment.paymentType
+          payment.paymentType,
+          Boolean(item.product.is_serial)
         ),
       })),
       total_amount: String(cartTotal.toFixed(2)),
@@ -669,7 +698,8 @@ export default function CheckoutPage() {
                         {formatMoneyRu(
                           unitPriceForPayment(
                             item.price_at_add || item.product.price || '0',
-                            payment.paymentType
+                            payment.paymentType,
+                            Boolean(item.product.is_serial)
                           )
                         )}
                         &nbsp;{CURRENCY_SYMBOL}
@@ -681,7 +711,8 @@ export default function CheckoutPage() {
                           Number(
                             unitPriceForPayment(
                               item.price_at_add || item.product.price || '0',
-                              payment.paymentType
+                              payment.paymentType,
+                              Boolean(item.product.is_serial)
                             )
                           ) * item.quantity
                         ).toFixed(2)
@@ -834,6 +865,12 @@ export default function CheckoutPage() {
                 }
                 disabledStoreIds={storesWithoutFullCartStock}
               />
+
+              {delivery.deliveryType === 'pickup' && vatutinaNeedsTransfer && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-100">
+                  Доступен для заказа. Потребуется доставка в магазин Ватутина.
+                </p>
+              )}
 
               {delivery.deliveryType === 'delivery' && (
                 <div className="space-y-3">

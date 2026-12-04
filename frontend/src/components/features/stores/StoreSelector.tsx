@@ -31,22 +31,27 @@ export function StoreSelector({
   const disabledSet = useMemo(() => new Set(disabledStoreIds), [disabledStoreIds]);
   const [search, setSearch] = useState('');
 
+  const retailStores = useMemo(
+    () => stores.filter(s => !s.is_warehouse),
+    [stores]
+  );
+
   const filteredAndSortedStores = useMemo(() => {
     const query = search.trim().toLowerCase();
     let list = query
-      ? stores.filter(
+      ? retailStores.filter(
           s =>
             s.name.toLowerCase().includes(query) ||
             s.city.toLowerCase().includes(query) ||
             s.address.toLowerCase().includes(query)
         )
-      : [...stores];
+      : [...retailStores];
 
     list.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     return list;
-  }, [stores, search]);
+  }, [retailStores, search]);
 
-  if (stores.length === 0) {
+  if (retailStores.length === 0) {
     return (
       <p className="text-sm text-zinc-500 dark:text-zinc-400">
         Нет доступных магазинов для самовывоза.
@@ -97,12 +102,7 @@ export function StoreSelector({
                     }
                   }}
                 >
-                  <p className="font-medium text-zinc-900 dark:text-zinc-50">
-                    {store.name}
-                    {store.is_warehouse ? (
-                      <span className="ml-2 text-xs font-normal text-zinc-500">склад</span>
-                    ) : null}
-                  </p>
+                  <p className="font-medium text-zinc-900 dark:text-zinc-50">{store.name}</p>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     {store.city}, {store.address}
                     {disabled ? ' — нет полного наличия для корзины' : ''}

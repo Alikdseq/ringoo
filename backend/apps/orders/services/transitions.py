@@ -146,6 +146,15 @@ def transition_order_status(
         # Revive: снимаем результат закрытия
         locked.closure_result = None
 
+    # Stage 5: нельзя перевести в «готов», пока товар со склада не подтверждён в магазине.
+    if new_status == Order.STATUS_READY:
+        transfer_state = getattr(locked, "transfer_state", Order.TRANSFER_NONE) or Order.TRANSFER_NONE
+        if transfer_state == Order.TRANSFER_AWAITING_ARRIVAL:
+            raise OrderTransitionError(
+                "Товар ещё не поступил в магазин выдачи. Сначала подтвердите прибытие.",
+                code="transfer_awaiting_arrival",
+            )
+
     if new_status == Order.STATUS_CLOSED and closure_result == Order.CLOSURE_CANCELLED:
         from apps.orders.services import cancel_order_and_release_stock
 
@@ -186,5 +195,22 @@ def transition_order_status(
             record_purchase_events(locked)
         except Exception:
             logger.exception("catalog purchase analytics failed for order %s", locked.pk)
+
+    # Уведомление «готов к выдаче» — только после реального перехода в ready
+    # и не раньше подтверждения прибытия (gate выше).
+    if new_status == Order.STATUS_READY and locked.ready_notified_at is None:
+        order_pk = locked.pk
+
+        def _enqueue_ready_notify():
+            try:
+                from apps.orders.tasks import send_order_ready_notification
+
+                send_order_ready_notification.delay(str(order_pk))
+            except Exception:
+                logger.exception(
+                    "failed to enqueue ready notification for order %s", order_pk
+                )
+
+        transaction.on_commit(_enqueue_ready_notify)
 
     return locked

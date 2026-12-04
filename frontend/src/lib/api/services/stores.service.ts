@@ -135,12 +135,26 @@ export async function getManagerReviews(slug: string): Promise<ManagerReview[]> 
   return Array.isArray(data) ? data : (data?.results ?? []);
 }
 
+export type ProductStockResponse = {
+  results: Stock[];
+  /** Доступно на внутреннем складе (не точка самовывоза). */
+  internalWarehouseAvailable: number;
+};
+
 /**
- * Остатки товара по магазинам.
+ * Остатки товара по розничным магазинам + скрытый остаток внутреннего склада.
  */
-export async function getProductStock(productId: string): Promise<Stock[]> {
-  const { data } = await apiClient.get<PaginatedResponse<Stock> | Stock[]>(
-    `/products/products/${productId}/stock/`
-  );
-  return Array.isArray(data) ? data : (data?.results ?? []);
+export async function getProductStock(productId: string): Promise<ProductStockResponse> {
+  const { data } = await apiClient.get<
+    | (PaginatedResponse<Stock> & { internal_warehouse_available?: number })
+    | { results?: Stock[]; internal_warehouse_available?: number }
+    | Stock[]
+  >(`/products/products/${productId}/stock/`);
+  if (Array.isArray(data)) {
+    return { results: data, internalWarehouseAvailable: 0 };
+  }
+  return {
+    results: data?.results ?? [],
+    internalWarehouseAvailable: Number(data?.internal_warehouse_available ?? 0) || 0,
+  };
 }

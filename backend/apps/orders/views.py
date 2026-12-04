@@ -294,26 +294,46 @@ class OrderListCreateView(APIView):
                 product_ids = [it["product_id"] for it in items_data]
                 products_by_id = {str(p.id): p for p in Product.objects.filter(pk__in=product_ids, is_active=True)}
 
+                from apps.stores.models import Store as StoreModel
                 from integrations.onec.orders import (
                     InsufficientStockAtStore,
                     plan_and_reserve_at_store,
+                    plan_and_reserve_for_pickup,
+                    TRANSFER_PICKUP_SLUGS,
                 )
 
-                # Резерв только в выбранном магазине (без поиска по сети / перемещений).
+                # Резерв в магазине выдачи; для Ватутина — добор с tech-sklad.
                 if not store_id:
                     raise InsufficientStockError()
 
+                pickup_store = StoreModel.objects.filter(pk=store_id, is_active=True).first()
+                if pickup_store is None:
+                    raise InsufficientStockError()
+
+                order_needs_transfer = False
                 for it in items_data:
                     product = products_by_id.get(str(it["product_id"]))
                     if not product:
                         raise InsufficientStockError()
                     try:
-                        lines = plan_and_reserve_at_store(
-                            product=product,
-                            quantity=it["quantity"],
-                            price=it["price"],
-                            store_id=store_id,
-                        )
+                        if (
+                            attrs.get("delivery_type") == Order.DELIVERY_PICKUP
+                            and pickup_store.slug in TRANSFER_PICKUP_SLUGS
+                        ):
+                            lines, needs_transfer = plan_and_reserve_for_pickup(
+                                product=product,
+                                quantity=it["quantity"],
+                                price=it["price"],
+                                pickup_store=pickup_store,
+                            )
+                            order_needs_transfer = order_needs_transfer or needs_transfer
+                        else:
+                            lines = plan_and_reserve_at_store(
+                                product=product,
+                                quantity=it["quantity"],
+                                price=it["price"],
+                                store_id=store_id,
+                            )
                     except InsufficientStockAtStore as exc:
                         raise InsufficientStockError() from exc
                     for line in lines:
@@ -327,11 +347,16 @@ class OrderListCreateView(APIView):
                             item_total=line["item_total"],
                             onec_product_code=line["onec_product_code"],
                             onec_series_id=line["onec_series_id"],
+                            source_store_id=line.get("source_store_id") or store_id,
                             color_id=it.get("color_id"),
                             color_label=it.get("color_label") or "",
                             color_slug=it.get("color_slug") or "",
                             color_hex=it.get("color_hex") or "",
                         )
+
+                if order_needs_transfer:
+                    order.transfer_state = Order.TRANSFER_AWAITING_ARRIVAL
+                    order.save(update_fields=["transfer_state", "updated_at"])
 
                 # Наличные / карта при получении / перевод — заказ принят, корзину чистим.
                 # Online — корзина живёт до подтверждённой оплаты (webhook/sync → paid);
@@ -449,7 +474,9 @@ class OrderReorderView(APIView):
         order_store = order.store
         if order_store_id := order.store_id:
             # Не подменяем магазин: если точка недоступна — позиции с store пропускаем
-            if not Store.objects.filter(pk=order_store_id, is_active=True).exists():
+            if not Store.objects.filter(
+                pk=order_store_id, is_active=True, is_warehouse=False
+            ).exists():
                 order_store = None
 
         for order_item in order.items.all():

@@ -246,7 +246,7 @@ export function StoresContent() {
     queryKey: ['product-stock', selectedProduct?.id, city],
     queryFn: async () => {
       const all = await getProductStock(selectedProduct!.id);
-      return all;
+      return all.results;
     },
     enabled: Boolean(selectedProduct?.id),
     staleTime: 5 * 60 * 1000,

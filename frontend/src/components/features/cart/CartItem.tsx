@@ -31,10 +31,11 @@ export function CartItem({ item, onIncrease, onDecrease, onRemove }: CartItemPro
   const mainImage = product.images?.[0];
   const imageSrc = mainImage ? getMediaUrl(mainImage.image) : null;
 
-  // Корзина хранит базовую цену каталога (1С); две цены считаем от неё.
+  // Корзина хранит базовую цену каталога (1С); витринные цены — от is_serial.
   const base = item.price_at_add || product.price || '0';
+  const isSerial = Boolean(product.is_serial);
   const cashUnit = calcCashPrice(base);
-  const nonCashUnit = calcNonCashPrice(base);
+  const nonCashUnit = calcNonCashPrice(base, isSerial);
   const qty = item.quantity;
   // Линия = unit × qty (без повторной наценки на сумму).
   const cashLine = calcCashPrice((Number(cashUnit) * qty).toFixed(2));

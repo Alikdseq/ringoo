@@ -20,6 +20,15 @@ class OrderCancelError(Exception):
         super().__init__(message)
 
 
+class TransferConfirmError(Exception):
+    """Отказ в подтверждении прибытия со склада (Stage 5)."""
+
+    def __init__(self, message: str, *, code: str = "transfer_confirm_denied"):
+        self.message = message
+        self.code = code
+        super().__init__(message)
+
+
 def order_has_successful_payment(order: Order) -> bool:
     """
     Успешная/блокирующая онлайн-оплата: отмена без refund flow запрещена.
@@ -105,4 +114,45 @@ def cancel_order_and_release_stock(
 
             transaction.on_commit(_enqueue_onec_cancel)
 
+    return locked
+
+
+@transaction.atomic
+def confirm_order_transfer_arrival(order: Order) -> Order:
+    """
+    Сотрудник подтверждает прибытие товара со внутреннего склада в магазин выдачи.
+    Не меняет status и не шлёт уведомление о готовности.
+
+    Идемпотентно при transfer_state=arrived.
+    Запрещено для terminal/cancelled и для заказов без awaiting_arrival.
+    """
+    locked = Order.objects.select_for_update().get(pk=order.pk)
+
+    if locked.is_cancelled() or locked.is_fulfilled() or locked.status == Order.STATUS_CLOSED:
+        raise TransferConfirmError(
+            "Нельзя подтвердить прибытие для закрытого или отменённого заказа.",
+            code="order_terminal",
+        )
+
+    if locked.transfer_state == Order.TRANSFER_ARRIVED:
+        return locked
+
+    if locked.transfer_state == Order.TRANSFER_NONE:
+        raise TransferConfirmError(
+            "Для этого заказа перемещение со склада не требуется.",
+            code="transfer_not_required",
+        )
+
+    if locked.transfer_state != Order.TRANSFER_AWAITING_ARRIVAL:
+        raise TransferConfirmError(
+            f"Недопустимое состояние перемещения: {locked.transfer_state}.",
+            code="invalid_transfer_state",
+        )
+
+    from django.utils import timezone
+
+    locked.transfer_state = Order.TRANSFER_ARRIVED
+    locked.transfer_arrived_at = timezone.now()
+    locked.save(update_fields=["transfer_state", "transfer_arrived_at", "updated_at"])
+    logger.info("Order %s transfer arrival confirmed", locked.order_number)
     return locked

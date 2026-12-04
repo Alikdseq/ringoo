@@ -302,11 +302,19 @@ class PublicAvailabilityAndCartTests(TestCase):
         )
         self.assertEqual(resp.status_code, 400)
 
-    def test_cart_allows_warehouse_store(self):
+    def test_cart_rejects_warehouse_store_but_counts_stock(self):
         Stock.objects.create(
             product=self.product, store=self.tech, quantity=5, reserved_quantity=0
         )
-        resp = self.client.post(
+        # Остаток склада учитывается без выбранного магазина.
+        resp_ok = self.client.post(
+            "/api/v1/cart/items/",
+            {"product": str(self.product.pk), "quantity": 1},
+            format="json",
+        )
+        self.assertIn(resp_ok.status_code, (200, 201))
+        # Явно выбрать внутренний склад как точку самовывоза нельзя.
+        resp_wh = self.client.post(
             "/api/v1/cart/items/",
             {
                 "product": str(self.product.pk),
@@ -315,7 +323,7 @@ class PublicAvailabilityAndCartTests(TestCase):
             },
             format="json",
         )
-        self.assertIn(resp.status_code, (200, 201))
+        self.assertEqual(resp_wh.status_code, 400)
 
     def test_cart_allows_retail_stock(self):
         Stock.objects.create(

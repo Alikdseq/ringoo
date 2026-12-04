@@ -115,6 +115,36 @@ class Order(models.Model):
         related_name="orders",
         verbose_name="Магазин (самовывоз)",
     )
+    TRANSFER_NONE = "none"
+    TRANSFER_AWAITING_ARRIVAL = "awaiting_arrival"
+    TRANSFER_ARRIVED = "arrived"
+    TRANSFER_STATE_CHOICES = [
+        (TRANSFER_NONE, "Перемещение не требуется"),
+        (TRANSFER_AWAITING_ARRIVAL, "Ожидает поступления в магазин"),
+        (TRANSFER_ARRIVED, "Поступление подтверждено"),
+    ]
+    transfer_state = models.CharField(
+        max_length=32,
+        choices=TRANSFER_STATE_CHOICES,
+        default=TRANSFER_NONE,
+        db_index=True,
+        verbose_name="Статус перемещения со склада",
+        help_text=(
+            "none — товар зарезервирован в магазине выдачи; "
+            "awaiting_arrival — часть/весь товар с внутреннего склада; "
+            "arrived — сотрудник подтвердил прибытие в магазин выдачи."
+        ),
+    )
+    transfer_arrived_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        verbose_name="Подтверждение прибытия",
+    )
+    ready_notified_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        verbose_name="Уведомление «готов к выдаче» отправлено",
+    )
     payment_type = models.CharField(
         max_length=20,
         choices=PAYMENT_CHOICES,
@@ -438,6 +468,19 @@ class OrderItem(models.Model):
         default="",
         verbose_name="seriesId 1С",
         help_text="UUID серии; пусто → в JSON уходит null",
+    )
+    source_store = models.ForeignKey(
+        "stores.Store",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sourced_order_items",
+        verbose_name="Склад/магазин резерва",
+        help_text=(
+            "Где физически зарезервирован товар. "
+            "Может отличаться от Order.store (магазин выдачи), "
+            "например внутренний склад tech-sklad."
+        ),
     )
     quantity = models.PositiveIntegerField(verbose_name="Количество")
     price = models.DecimalField(

@@ -121,6 +121,20 @@ class Command(BaseCommand):
                             f"NOTE {slug}: no coordinates ({status}); address fields may still update"
                         )
                     )
+                # Явный null в verified JSON: снимаем устаревшие координаты
+                # (например Коста 201 → 199 без подтверждённой точки).
+                clear_statuses = {
+                    "pending_verified_coords",
+                    "skipped_no_physical_address",
+                }
+                if status in clear_statuses and (
+                    store.latitude is not None or store.longitude is not None
+                ):
+                    changes["latitude"] = None
+                    changes["longitude"] = None
+                    plan_bits.append(
+                        f"coords ({store.latitude}, {store.longitude}) -> (None, None)"
+                    )
             else:
                 coords_differ = store.latitude != lat or store.longitude != lon
                 has_existing = store.latitude is not None and store.longitude is not None

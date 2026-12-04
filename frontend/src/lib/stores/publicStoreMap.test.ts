@@ -27,7 +27,7 @@ describe('isPublicStoreMapCandidate', () => {
     ).toBe(true);
   });
 
-  it('hides warehouse labeled only as Склад without coords', () => {
+  it('hides any warehouse store regardless of address or coords', () => {
     expect(
       isPublicStoreMapCandidate(
         store({
@@ -39,15 +39,13 @@ describe('isPublicStoreMapCandidate', () => {
         })
       )
     ).toBe(false);
-  });
 
-  it('hides warehouse with Склад address even if coords somehow set', () => {
     expect(
       isPublicStoreMapCandidate(
         store({
           id: 'w2',
           name: 'Склад',
-          address: 'Склад',
+          address: 'ул. Техническая, 1',
           is_warehouse: true,
           coordinates: { latitude: '43.0', longitude: '44.6' },
         })

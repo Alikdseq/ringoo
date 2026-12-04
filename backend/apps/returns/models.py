@@ -204,6 +204,15 @@ class ReturnItem(models.Model):
     onec_series_id = models.CharField(max_length=64, blank=True, default="")
     condition = models.CharField(max_length=32, choices=CONDITION_CHOICES, default=CONDITION_PENDING)
     restocked_quantity = models.PositiveIntegerField(default=0)
+    # Фактический склад restock (обязателен явно при inspect; не выводится из order.store автоматически).
+    restock_store = models.ForeignKey(
+        "stores.Store",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="return_restocks",
+        verbose_name="Склад возврата на остаток",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

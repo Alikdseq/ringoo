@@ -70,10 +70,10 @@ class ProductColorSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_cash_price(self, obj) -> str:
-        return str(cash_price(obj.effective_price()))
+        return str(cash_price(obj.effective_price(), is_serial=bool(obj.product.is_serial)))
 
     def get_non_cash_price(self, obj) -> str:
-        return str(non_cash_price(obj.effective_price()))
+        return str(non_cash_price(obj.effective_price(), is_serial=bool(obj.product.is_serial)))
 
 
 class ProductImageSerializer(serializers.ModelSerializer):
@@ -112,14 +112,24 @@ class ProductAutocompleteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Product
-        fields = ("id", "title", "slug", "sku", "price", "cash_price", "non_cash_price", "image")
+        fields = (
+            "id",
+            "title",
+            "slug",
+            "sku",
+            "price",
+            "cash_price",
+            "non_cash_price",
+            "is_serial",
+            "image",
+        )
         read_only_fields = fields
 
     def get_cash_price(self, obj) -> str:
-        return str(cash_price(obj.price))
+        return str(cash_price(obj.price, is_serial=bool(obj.is_serial)))
 
     def get_non_cash_price(self, obj) -> str:
-        return str(non_cash_price(obj.price))
+        return str(non_cash_price(obj.price, is_serial=bool(obj.is_serial)))
 
     def get_image(self, obj):
         main = obj.images.filter(is_main=True).first()
@@ -166,6 +176,7 @@ class ProductListSerializer(serializers.ModelSerializer):
             "old_price",
             "cash_price",
             "non_cash_price",
+            "is_serial",
             "category",
             "images",
             "colors",
@@ -180,10 +191,10 @@ class ProductListSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_cash_price(self, obj) -> str:
-        return str(cash_price(obj.price))
+        return str(cash_price(obj.price, is_serial=bool(obj.is_serial)))
 
     def get_non_cash_price(self, obj) -> str:
-        return str(non_cash_price(obj.price))
+        return str(non_cash_price(obj.price, is_serial=bool(obj.is_serial)))
 
     def get_colors(self, obj):
         """Цвета + превью первого кадра для карточки каталога (без N+1 при prefetch)."""
@@ -205,6 +216,7 @@ class ProductListSerializer(serializers.ModelSerializer):
                 preview = absolute_media_url(request, thumb.image.url)
                 preview_alt = (thumb.alt_text or obj.title)[:255]
             color_base = col.price if col.price is not None else obj.price
+            serial = bool(obj.is_serial)
             rows.append(
                 {
                     "id": str(col.id),
@@ -215,8 +227,8 @@ class ProductListSerializer(serializers.ModelSerializer):
                     "is_active": col.is_active,
                     "price": str(col.price) if col.price is not None else None,
                     "old_price": str(col.old_price) if col.old_price is not None else None,
-                    "cash_price": str(cash_price(color_base)),
-                    "non_cash_price": str(non_cash_price(color_base)),
+                    "cash_price": str(cash_price(color_base, is_serial=serial)),
+                    "non_cash_price": str(non_cash_price(color_base, is_serial=serial)),
                     "preview_image": preview,
                     "preview_alt": preview_alt,
                 }
@@ -281,6 +293,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "old_price",
             "cash_price",
             "non_cash_price",
+            "is_serial",
             "category",
             "brand",
             "rating",
@@ -307,10 +320,10 @@ class ProductDetailSerializer(serializers.ModelSerializer):
         return obj.discount_percent
 
     def get_cash_price(self, obj) -> str:
-        return str(cash_price(obj.price))
+        return str(cash_price(obj.price, is_serial=bool(obj.is_serial)))
 
     def get_non_cash_price(self, obj) -> str:
-        return str(non_cash_price(obj.price))
+        return str(non_cash_price(obj.price, is_serial=bool(obj.is_serial)))
 
     def _public_stock_cached(self, obj):
         cached = getattr(obj, "_block6_public_stock", None)

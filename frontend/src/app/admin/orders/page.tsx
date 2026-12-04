@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import type { Order } from '@/types';
 import {
@@ -10,6 +10,7 @@ import {
   type OrderListParams,
   updateOrderStatus,
   softDeleteAdminOrder,
+  confirmAdminOrderArrival,
 } from '@/lib/api/services/orders.service';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -33,7 +34,14 @@ const DELIVERY_LABELS: Record<string, string> = {
 
 const PAYMENT_LABELS = PAYMENT_TYPE_LABELS;
 
+const TRANSFER_LABELS: Record<string, string> = {
+  none: 'Перемещение не требуется',
+  awaiting_arrival: 'Ожидает поступления в магазин',
+  arrived: 'Поступление подтверждено',
+};
+
 export default function AdminOrdersPage() {
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [deliveryType, setDeliveryType] = useState('');
@@ -70,6 +78,14 @@ export default function AdminOrdersPage() {
     onSuccess: () => {
       setSelectedOrderId(null);
       void refetch();
+    },
+  });
+
+  const confirmArrivalMutation = useMutation({
+    mutationFn: (id: string) => confirmAdminOrderArrival(id),
+    onSuccess: order => {
+      void refetch();
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'order', order.id] });
     },
   });
 
@@ -416,12 +432,59 @@ export default function AdminOrdersPage() {
                       {DELIVERY_LABELS[selectedOrder.delivery_type] ?? selectedOrder.delivery_type}
                     </p>
                     <p>
+                      Магазин выдачи:{' '}
+                      {selectedOrder.store_name || '—'}
+                    </p>
+                    <p>
                       Способ оплаты:{' '}
                       {PAYMENT_LABELS[selectedOrder.payment_type] ?? selectedOrder.payment_type}
                     </p>
                     <p>Адрес: {JSON.stringify(selectedOrder.delivery_address)}</p>
                   </div>
                 </Card>
+
+                {(selectedOrder.transfer_state ?? 'none') !== 'none' && (
+                  <Card className="border-amber-200 bg-amber-50/60">
+                    <div className="mb-2 text-sm font-semibold text-zinc-900">
+                      Перемещение со склада
+                    </div>
+                    <div className="space-y-1 text-sm text-zinc-700">
+                      <p>
+                        Статус:{' '}
+                        {TRANSFER_LABELS[selectedOrder.transfer_state ?? ''] ??
+                          selectedOrder.transfer_state}
+                      </p>
+                      <p>
+                        Количество к перемещению: {selectedOrder.transfer_quantity ?? 0} шт.
+                      </p>
+                      {selectedOrder.transfer_arrived_at && (
+                        <p>
+                          Подтверждено:{' '}
+                          {formatRuDateTime(selectedOrder.transfer_arrived_at)}
+                        </p>
+                      )}
+                      {selectedOrder.transfer_state === 'awaiting_arrival' && (
+                        <div className="pt-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={confirmArrivalMutation.isPending}
+                            onClick={() => confirmArrivalMutation.mutate(selectedOrder.id)}
+                          >
+                            {confirmArrivalMutation.isPending
+                              ? 'Подтверждение…'
+                              : 'Подтвердить прибытие в магазин'}
+                          </Button>
+                          {confirmArrivalMutation.isError && (
+                            <p className="mt-2 text-xs text-red-600">
+                              Не удалось подтвердить прибытие. Попробуйте ещё раз.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </Card>
+                )}
 
                 <Card>
                   <div className="mb-2 text-sm font-semibold text-zinc-900">Товары</div>
@@ -436,6 +499,16 @@ export default function AdminOrdersPage() {
                           <p className="text-xs text-zinc-500">
                             {item.quantity} × {item.price} {CURRENCY_SYMBOL}
                           </p>
+                          {item.source_store_name && (
+                            <p className="text-xs text-zinc-500">
+                              Источник: {item.source_store_name}
+                              {selectedOrder.store &&
+                              item.source_store &&
+                              item.source_store !== selectedOrder.store
+                                ? ' → перемещение в магазин выдачи'
+                                : ''}
+                            </p>
+                          )}
                         </div>
                         <p className="text-sm font-semibold text-zinc-900">
                           {item.item_total} {CURRENCY_SYMBOL}

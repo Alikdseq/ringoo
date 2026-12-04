@@ -102,4 +102,29 @@ describe('StoreSelector', () => {
     renderSelector(<StoreSelector stores={[]} selectedStoreId={null} onSelectStore={() => {}} />);
     expect(screen.getByText(/Нет доступных магазинов/)).toBeInTheDocument();
   });
+
+  it('hides warehouse stores from pickup list', () => {
+    renderSelector(
+      <StoreSelector
+        stores={[
+          ...mockStores,
+          {
+            id: 'wh',
+            name: 'Внутренний склад',
+            slug: 'tech-sklad',
+            city: 'Владикавказ',
+            address: 'Склад',
+            phone: null,
+            coordinates: null,
+            working_hours: null,
+            is_warehouse: true,
+          },
+        ]}
+        selectedStoreId={null}
+        onSelectStore={() => {}}
+      />
+    );
+    expect(screen.getByText('Магазин Центр')).toBeInTheDocument();
+    expect(screen.queryByText('Внутренний склад')).not.toBeInTheDocument();
+  });
 });

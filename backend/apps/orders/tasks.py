@@ -145,3 +145,39 @@ def send_order_notifications(order_id):
                 order.order_number,
             )
     return {"order_id": str(order_id), "sent": bool(sent)}
+
+
+@shared_task
+def send_order_ready_notification(order_id):
+    """
+    Уведомление покупателю: заказ готов к выдаче.
+    Идемпотентно по ready_notified_at. Не вызывать до confirm_arrival + status=ready.
+    """
+    from integrations.email_service import send_order_status_change
+
+    from .models import Order
+
+    try:
+        order = Order.objects.get(pk=order_id)
+    except Order.DoesNotExist:
+        logger.warning("send_order_ready_notification: order %s not found", order_id)
+        return {"order_id": str(order_id), "sent": False, "reason": "not_found"}
+
+    if order.status != Order.STATUS_READY:
+        return {"order_id": str(order_id), "sent": False, "reason": "not_ready"}
+    if order.transfer_state == Order.TRANSFER_AWAITING_ARRIVAL:
+        return {"order_id": str(order_id), "sent": False, "reason": "awaiting_arrival"}
+    if order.ready_notified_at:
+        return {
+            "order_id": str(order_id),
+            "sent": False,
+            "skipped": True,
+            "reason": "already_sent",
+        }
+
+    sent = send_order_status_change(order, old_status=Order.STATUS_PROCESSING)
+    if sent:
+        Order.objects.filter(pk=order_id, ready_notified_at__isnull=True).update(
+            ready_notified_at=timezone.now()
+        )
+    return {"order_id": str(order_id), "sent": bool(sent)}

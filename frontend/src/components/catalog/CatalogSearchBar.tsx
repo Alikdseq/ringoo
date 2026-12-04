@@ -154,7 +154,10 @@ export function CatalogSearchBar({
                       {item.price != null && (
                         <span className="mt-0.5 block whitespace-nowrap text-xs text-foreground-muted">
                           {Math.round(
-                            Number(item.non_cash_price ?? calcNonCashPrice(item.price))
+                            Number(
+                              item.non_cash_price ??
+                                calcNonCashPrice(item.price, Boolean(item.is_serial))
+                            )
                           ).toLocaleString('ru-RU')}
                           &nbsp;{CURRENCY_SYMBOL}
                           <span className="ml-1 text-[10px]">

@@ -50,6 +50,18 @@ def order_sync_enabled() -> bool:
     return bool(getattr(settings, "ONE_C_ORDER_SYNC_ENABLED", False) and getattr(settings, "ONE_C_API_ENABLED", False))
 
 
+def reserve_allocations_enabled() -> bool:
+    """
+    Аддитивные поля распределения резервов в SiteOrders payload.
+    По умолчанию выкл.; не меняет семантику верхнего warehouseId.
+    """
+    return bool(getattr(settings, "ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED", False))
+
+
+# Версия аддитивного контракта (для 1С и снимка payload).
+RESERVE_ALLOCATIONS_CONTRACT_VERSION = "orders-reserve-allocations-v1"
+
+
 def assert_onec_base_url_configured() -> str:
     """Проверка URL без сети. Бросает OneCOrderSyncBlocked при ошибке."""
     try:
@@ -154,28 +166,158 @@ def _amount_number(value: Decimal | float | int | str) -> float:
     return float(Decimal(str(value)).quantize(Decimal("0.01")))
 
 
-def build_order_items_payload(order) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    for item in order.items.select_related("color", "product").all():
-        code = (item.onec_product_code or "").strip()
-        color = getattr(item, "color", None)
-        # Если вариант сопоставлен с отдельным кодом 1С — он приоритетнее product.onec_code
-        if color is not None:
-            color_code = (getattr(color, "onec_code", None) or "").strip()
-            mapping = getattr(color, "mapping_status", "") or ""
-            if color_code and mapping == "matched":
-                code = color_code
-        if not code and item.product_id:
-            code = (getattr(item.product, "onec_code", None) or "").strip()
-        if not code:
-            raise OneCOrderSyncBlocked(f"У позиции «{item.product_title}» нет кода номенклатуры 1С")
+def _resolve_item_product_code(item) -> str:
+    code = (item.onec_product_code or "").strip()
+    color = getattr(item, "color", None)
+    if color is not None:
+        color_code = (getattr(color, "onec_code", None) or "").strip()
+        mapping = getattr(color, "mapping_status", "") or ""
+        if color_code and mapping == "matched":
+            code = color_code
+    if not code and item.product_id:
+        code = (getattr(item.product, "onec_code", None) or "").strip()
+    if not code:
+        raise OneCOrderSyncBlocked(f"У позиции «{item.product_title}» нет кода номенклатуры 1С")
+    return code
+
+
+def _source_store_for_item(item, order):
+    """Фактический склад резерва позиции; fallback — магазин выдачи (legacy)."""
+    store = getattr(item, "source_store", None)
+    if store is not None:
+        return store
+    return getattr(order, "store", None)
+
+
+def build_pickup_store_payload(order, *, warehouse_id: str) -> dict[str, Any]:
+    store = order.store
+    if store is None:
+        raise OneCOrderSyncBlocked("Для pickupStore нужен магазин выдачи заказа")
+    return {
+        "storeSlug": store.slug,
+        "storeName": store.name,
+        "warehouseId": warehouse_id,
+    }
+
+
+def build_reserve_allocations(order) -> list[dict[str, Any]]:
+    """
+    Агрегат резервов по (productCode, seriesId, sourceWarehouseId).
+    Каждая строка OrderItem — атомарная часть; агрегат только для сверки/1С.
+    """
+    buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+    order_qs = order.items.select_related("color", "product", "source_store").all()
+    for item in order_qs:
+        qty = int(item.quantity)
+        if qty <= 0:
+            raise OneCOrderSyncBlocked(
+                f"Некорректное quantity={qty} у позиции «{item.product_title}»"
+            )
+        code = _resolve_item_product_code(item)
         series_raw = (item.onec_series_id or "").strip()
+        source = _source_store_for_item(item, order)
+        if source is None:
+            raise OneCOrderSyncBlocked(
+                f"У позиции «{item.product_title}» нет source_store и магазина выдачи"
+            )
+        wid = (source.onec_warehouse_id or "").strip()
+        if not wid:
+            raise OneCOrderSyncBlocked(
+                f"У склада-источника {source.slug!r} не задан onec_warehouse_id"
+            )
+        key = (code, series_raw, wid)
+        if key not in buckets:
+            buckets[key] = {
+                "productCode": code,
+                "seriesId": series_raw if series_raw else None,
+                "sourceStoreSlug": source.slug,
+                "sourceWarehouseId": wid,
+                "reservedQuantity": 0,
+                "orderItemIds": [],
+            }
+        buckets[key]["reservedQuantity"] += qty
+        buckets[key]["orderItemIds"].append(str(item.pk))
+    return list(buckets.values())
+
+
+def validate_reserve_allocations_payload(payload: dict[str, Any]) -> None:
+    """Блокирует отправку в 1С при несогласованном распределении."""
+    items = payload.get("items") or []
+    if not items:
+        raise OneCOrderSyncBlocked("Пустой items в payload")
+    allocations = payload.get("reserveAllocations")
+    if allocations is None:
+        raise OneCOrderSyncBlocked("Нет reserveAllocations при включённом контракте")
+
+    item_sum = 0
+    for row in items:
+        qty = int(row.get("quantity") or 0)
+        if qty <= 0:
+            raise OneCOrderSyncBlocked("quantity позиции должно быть > 0")
+        item_sum += qty
+        sw = (row.get("sourceWarehouseId") or "").strip()
+        if not sw:
+            raise OneCOrderSyncBlocked("У позиции items нет sourceWarehouseId")
+        if not (row.get("orderItemId") or "").strip():
+            raise OneCOrderSyncBlocked("У позиции items нет orderItemId")
+
+    alloc_sum = 0
+    seen_keys: set[tuple[str, str, str]] = set()
+    for alloc in allocations:
+        qty = int(alloc.get("reservedQuantity") or 0)
+        if qty <= 0:
+            raise OneCOrderSyncBlocked("reservedQuantity должно быть > 0")
+        wid = (alloc.get("sourceWarehouseId") or "").strip()
+        if not wid:
+            raise OneCOrderSyncBlocked("У allocation нет sourceWarehouseId")
+        code = (alloc.get("productCode") or "").strip()
+        if not code:
+            raise OneCOrderSyncBlocked("У allocation нет productCode")
+        series = alloc.get("seriesId") or ""
+        series_key = series if isinstance(series, str) else ""
+        key = (code, series_key, wid)
+        if key in seen_keys:
+            raise OneCOrderSyncBlocked(
+                f"Дублирующее allocation для {code}/{series_key}/{wid}"
+            )
+        seen_keys.add(key)
+        alloc_sum += qty
+
+    if item_sum != alloc_sum:
+        raise OneCOrderSyncBlocked(
+            f"Сумма items.quantity ({item_sum}) ≠ reserveAllocations "
+            f"({alloc_sum})"
+        )
+
+    pickup = payload.get("pickupStore") or {}
+    top_wh = (payload.get("warehouseId") or "").strip()
+    pickup_wh = (pickup.get("warehouseId") or "").strip()
+    if not top_wh:
+        raise OneCOrderSyncBlocked("Пустой warehouseId (магазин выдачи)")
+    if pickup_wh and pickup_wh != top_wh:
+        raise OneCOrderSyncBlocked(
+            "pickupStore.warehouseId должен совпадать с верхним warehouseId"
+        )
+
+
+def build_order_items_payload(order, *, include_source: bool | None = None) -> list[dict[str, Any]]:
+    include_source = reserve_allocations_enabled() if include_source is None else include_source
+    items: list[dict[str, Any]] = []
+    for item in order.items.select_related("color", "product", "source_store").all():
+        code = _resolve_item_product_code(item)
+        series_raw = (item.onec_series_id or "").strip()
+        qty = int(item.quantity)
+        if qty <= 0:
+            raise OneCOrderSyncBlocked(
+                f"Некорректное quantity={qty} у позиции «{item.product_title}»"
+            )
         row: dict[str, Any] = {
             "productCode": code,
-            "quantity": int(item.quantity),
+            "quantity": qty,
             "amount": _amount_number(item.item_total),
             "seriesId": series_raw if series_raw else None,
         }
+        color = getattr(item, "color", None)
         # Информационные поля витрины (не заменяют productCode/seriesId)
         if color is not None or getattr(item, "color_label", ""):
             row["colorLabel"] = getattr(item, "color_label", None) or getattr(color, "label", "") or ""
@@ -184,6 +326,20 @@ def build_order_items_payload(order) -> list[dict[str, Any]]:
             char_ref = (getattr(color, "onec_characteristic_ref", None) or "").strip() if color else ""
             if char_ref:
                 row["characteristicRef"] = char_ref
+        if include_source:
+            source = _source_store_for_item(item, order)
+            if source is None:
+                raise OneCOrderSyncBlocked(
+                    f"У позиции «{item.product_title}» нет склада-источника резерва"
+                )
+            wid = (source.onec_warehouse_id or "").strip()
+            if not wid:
+                raise OneCOrderSyncBlocked(
+                    f"У склада-источника {source.slug!r} не задан onec_warehouse_id"
+                )
+            row["orderItemId"] = str(item.pk)
+            row["sourceStoreSlug"] = source.slug
+            row["sourceWarehouseId"] = wid
         items.append(row)
     if not items:
         raise OneCOrderSyncBlocked("В заказе нет позиций для 1С")
@@ -194,15 +350,23 @@ def build_order_payload(order, *, paid: bool, client_id: str, warehouse_id: str)
     created = order.created_at
     if timezone.is_naive(created):
         created = timezone.make_aware(created, timezone.get_current_timezone())
-    return {
+    include_source = reserve_allocations_enabled()
+    payload: dict[str, Any] = {
         "orderId": str(order.pk),
         "orderNumber": order.order_number,
         "orderDate": created.isoformat(),
+        # Верхний warehouseId = склад магазина ВЫДАЧИ (не источник резерва).
         "warehouseId": warehouse_id,
         "ClientId": client_id,
         "paid": bool(paid),
-        "items": build_order_items_payload(order),
+        "items": build_order_items_payload(order, include_source=include_source),
     }
+    if include_source:
+        payload["contractVersion"] = RESERVE_ALLOCATIONS_CONTRACT_VERSION
+        payload["pickupStore"] = build_pickup_store_payload(order, warehouse_id=warehouse_id)
+        payload["reserveAllocations"] = build_reserve_allocations(order)
+        validate_reserve_allocations_payload(payload)
+    return payload
 
 
 def payload_for_paid_transition(order, *, paid: bool) -> dict[str, Any]:
@@ -213,7 +377,7 @@ def payload_for_paid_transition(order, *, paid: bool) -> dict[str, Any]:
     missing = [k for k in required if k not in snap]
     if missing:
         raise OneCOrderSyncBlocked(f"Повреждён снимок payload, нет полей: {missing}")
-    return {
+    out: dict[str, Any] = {
         "orderId": snap["orderId"],
         "orderNumber": snap["orderNumber"],
         "orderDate": snap["orderDate"],
@@ -222,6 +386,13 @@ def payload_for_paid_transition(order, *, paid: bool) -> dict[str, Any]:
         "paid": bool(paid),
         "items": snap["items"],
     }
+    # Сохраняем аддитивные поля из снимка (идемпотентный resend той же версии).
+    for key in ("contractVersion", "pickupStore", "reserveAllocations"):
+        if key in snap:
+            out[key] = snap[key]
+    if out.get("reserveAllocations") is not None:
+        validate_reserve_allocations_payload(out)
+    return out
 
 
 def _snapshot_without_paid(payload: dict[str, Any]) -> dict[str, Any]:
@@ -235,6 +406,105 @@ def _save_order_fields(order, **fields) -> None:
     for key, value in fields.items():
         setattr(order, key, value)
     order.save(update_fields=[*fields.keys()])
+
+
+# Stage 5: самовывоз Ватутина может добирать остаток с внутреннего склада.
+INTERNAL_WAREHOUSE_SLUG = "tech-sklad"
+TRANSFER_PICKUP_SLUGS = frozenset({"vatutina-33"})
+
+
+class InsufficientStockAtStore(Exception):
+    """Недостаточно остатка в выбранном магазине."""
+
+
+def _available_row(row) -> int:
+    return max(0, int(row.quantity) - int(row.reserved_quantity))
+
+
+def _plan_take_at_store(*, product_id, store_id, quantity: int) -> tuple[list[str], int]:
+    """
+    Планирует снятие quantity со склада (без резерва).
+    Возвращает (series_ids_qty1, blank_qty). Недостающее не добивает — caller решает.
+    """
+    from apps.stores.models import Stock
+
+    if quantity <= 0:
+        return [], 0
+    rows = list(
+        Stock.objects.select_for_update()
+        .filter(product_id=product_id, store_id=store_id)
+        .order_by("onec_series_id", "pk")
+    )
+    serial_with_stock = [r for r in rows if (r.onec_series_id or "").strip() and _available_row(r) > 0]
+    blank_available = sum(_available_row(r) for r in rows if not (r.onec_series_id or "").strip())
+
+    remaining = int(quantity)
+    picked_serials: list[str] = []
+    for row in serial_with_stock:
+        if remaining <= 0:
+            break
+        take = min(_available_row(row), remaining)
+        for _ in range(take):
+            picked_serials.append(row.onec_series_id)
+        remaining -= take
+
+    blank_need = min(remaining, blank_available)
+    return picked_serials, blank_need
+
+
+def _reserve_planned(
+    *,
+    product,
+    price: Decimal,
+    store_id,
+    serials: list[str],
+    blank_qty: int,
+    source: str,
+) -> list[dict[str, Any]]:
+    from apps.stores import stock_ops
+
+    code = (getattr(product, "onec_code", None) or "").strip()
+    lines: list[dict[str, Any]] = []
+    for sid in serials:
+        if not stock_ops.reserve_at_store(
+            product.pk,
+            store_id,
+            1,
+            series_id=sid,
+            reason="checkout_reserve",
+            source=source,
+        ):
+            raise InsufficientStockAtStore()
+        lines.append(
+            {
+                "quantity": 1,
+                "price": price,
+                "item_total": price,
+                "onec_product_code": code,
+                "onec_series_id": sid,
+                "source_store_id": store_id,
+            }
+        )
+    if blank_qty > 0:
+        if not stock_ops.reserve_at_store(
+            product.pk,
+            store_id,
+            blank_qty,
+            reason="checkout_reserve",
+            source=source,
+        ):
+            raise InsufficientStockAtStore()
+        lines.append(
+            {
+                "quantity": blank_qty,
+                "price": price,
+                "item_total": price * blank_qty,
+                "onec_product_code": code,
+                "onec_series_id": "",
+                "source_store_id": store_id,
+            }
+        )
+    return lines
 
 
 def plan_and_reserve_at_store(
@@ -251,101 +521,117 @@ def plan_and_reserve_at_store(
     Недостающее после серий берётся из blank-series.
     Не ищет товар в других магазинах.
     """
-    from apps.stores import stock_ops
-    from apps.stores.models import Stock
-
     if quantity <= 0:
         return []
 
-    def _available(row) -> int:
-        return max(0, int(row.quantity) - int(row.reserved_quantity))
-
-    code = (getattr(product, "onec_code", None) or "").strip()
-    rows = list(
-        Stock.objects.select_for_update()
-        .filter(product_id=product.pk, store_id=store_id)
-        .order_by("onec_series_id", "pk")
+    serials, blank_need = _plan_take_at_store(
+        product_id=product.pk, store_id=store_id, quantity=int(quantity)
     )
-
-    serial_with_stock = [r for r in rows if (r.onec_series_id or "").strip() and _available(r) > 0]
-    blank_available = sum(_available(r) for r in rows if not (r.onec_series_id or "").strip())
-
-    remaining = int(quantity)
-    picked_serials: list[str] = []
-    for row in serial_with_stock:
-        if remaining <= 0:
-            break
-        take = min(_available(row), remaining)
-        for _ in range(take):
-            picked_serials.append(row.onec_series_id)
-        remaining -= take
-
-    blank_need = remaining
-    if blank_need > blank_available:
+    taken = len(serials) + blank_need
+    if taken < int(quantity):
         raise InsufficientStockAtStore()
 
-    lines: list[dict[str, Any]] = []
-    for sid in picked_serials:
-        if not stock_ops.reserve_at_store(
-            product.pk,
-            store_id,
-            1,
-            series_id=sid,
-            reason="checkout_reserve",
-            source="plan_and_reserve_at_store",
-        ):
-            raise InsufficientStockAtStore()
-        lines.append(
-            {
-                "quantity": 1,
-                "price": price,
-                "item_total": price,
-                "onec_product_code": code,
-                "onec_series_id": sid,
-            }
-        )
-
-    if blank_need > 0:
-        if not stock_ops.reserve_at_store(
-            product.pk,
-            store_id,
-            blank_need,
-            reason="checkout_reserve",
-            source="plan_and_reserve_at_store",
-        ):
-            raise InsufficientStockAtStore()
-        lines.append(
-            {
-                "quantity": blank_need,
-                "price": price,
-                "item_total": price * blank_need,
-                "onec_product_code": code,
-                "onec_series_id": "",
-            }
-        )
-
+    lines = _reserve_planned(
+        product=product,
+        price=price,
+        store_id=store_id,
+        serials=serials,
+        blank_qty=blank_need,
+        source="plan_and_reserve_at_store",
+    )
     if not lines:
         raise InsufficientStockAtStore()
     return lines
 
 
-class InsufficientStockAtStore(Exception):
-    """Недостаточно остатка в выбранном магазине."""
+def plan_and_reserve_for_pickup(
+    *,
+    product,
+    quantity: int,
+    price: Decimal,
+    pickup_store,
+) -> tuple[list[dict[str, Any]], bool]:
+    """
+    Самовывоз: сначала резерв в магазине выдачи, остаток — на tech-sklad
+    (только если pickup_store.slug ∈ TRANSFER_PICKUP_SLUGS).
+
+    Возвращает (lines, needs_transfer).
+    lines содержат source_store_id.
+    """
+    from apps.stores.models import Store
+
+    if quantity <= 0:
+        return [], False
+
+    pickup_id = pickup_store.pk if hasattr(pickup_store, "pk") else pickup_store
+    pickup_slug = getattr(pickup_store, "slug", "") or ""
+
+    serials, blank = _plan_take_at_store(
+        product_id=product.pk, store_id=pickup_id, quantity=int(quantity)
+    )
+    taken = len(serials) + blank
+    remaining = int(quantity) - taken
+    needs_transfer = False
+    lines: list[dict[str, Any]] = []
+
+    if taken:
+        lines.extend(
+            _reserve_planned(
+                product=product,
+                price=price,
+                store_id=pickup_id,
+                serials=serials,
+                blank_qty=blank,
+                source="plan_and_reserve_for_pickup",
+            )
+        )
+
+    if remaining > 0:
+        if pickup_slug not in TRANSFER_PICKUP_SLUGS:
+            raise InsufficientStockAtStore()
+        internal = (
+            Store.objects.select_for_update()
+            .filter(slug=INTERNAL_WAREHOUSE_SLUG, is_active=True)
+            .first()
+        )
+        if internal is None:
+            raise InsufficientStockAtStore()
+        wh_serials, wh_blank = _plan_take_at_store(
+            product_id=product.pk, store_id=internal.pk, quantity=remaining
+        )
+        wh_taken = len(wh_serials) + wh_blank
+        if wh_taken < remaining:
+            raise InsufficientStockAtStore()
+        lines.extend(
+            _reserve_planned(
+                product=product,
+                price=price,
+                store_id=internal.pk,
+                serials=wh_serials,
+                blank_qty=wh_blank,
+                source="plan_and_reserve_for_pickup",
+            )
+        )
+        needs_transfer = True
+
+    if not lines:
+        raise InsufficientStockAtStore()
+    return lines, needs_transfer
 
 
 def release_order_item_reservations(order, *, reason: str = "order_release") -> None:
     """
-    Снимает резерв по позициям в магазине заказа (без подмены склада).
+    Снимает резерв по позициям с source_store (fallback: магазин заказа).
     Идемпотентно: ключ release:order:{order}:item:{item} — один раз за жизнь позиции.
     Не списывает quantity (источник физического остатка — 1С / reconciliation).
     """
     from apps.stores import stock_ops
 
-    store_id = order.store_id
-    if not store_id:
-        return
     for item in order.items.all():
         if not item.product_id:
+            continue
+        store_id = getattr(item, "source_store_id", None) or order.store_id
+        if not store_id:
             continue
         stock_ops.release_at_store(
             item.product_id,
@@ -364,12 +650,12 @@ def reserve_order_item_reservations(order) -> bool:
     """Повторный резерв по уже сохранённым позициям (late payment revive). INT-009."""
     from apps.stores import stock_ops
 
-    store_id = order.store_id
-    if not store_id:
-        return False
     for item in order.items.all():
         if not item.product_id:
             continue
+        store_id = getattr(item, "source_store_id", None) or order.store_id
+        if not store_id:
+            return False
         ok = stock_ops.reserve_at_store(
             item.product_id,
             store_id,

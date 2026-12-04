@@ -247,8 +247,8 @@ class TestOrderCreateSerializer(TestCase):
         self.assertFalse(s.is_valid())
         self.assertIn("store", s.errors)
 
-    def test_pickup_warehouse_store_allowed(self):
-        """Apple Room / «Склад»: метка is_warehouse не блокирует самовывоз."""
+    def test_pickup_warehouse_store_rejected(self):
+        """Внутренний склад нельзя выбрать как место самовывоза."""
         wh = Store.objects.create(
             name="Склад",
             slug="wh-order",
@@ -272,7 +272,8 @@ class TestOrderCreateSerializer(TestCase):
             "consent_offer": True,
         }
         s = OrderCreateSerializer(data=data)
-        self.assertTrue(s.is_valid(), s.errors)
+        self.assertFalse(s.is_valid())
+        self.assertIn("store", s.errors)
 
     def test_delivery_requires_store(self):
         data = {

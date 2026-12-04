@@ -37,7 +37,7 @@ export default function CartPage() {
       const base = Number(item.price_at_add || item.product.price || 0);
       const qty = item.quantity;
       cash += Number(calcCashPrice((base * qty).toFixed(2)));
-      nonCash += Number(calcNonCashPrice(base)) * qty;
+      nonCash += Number(calcNonCashPrice(base, Boolean(item.product.is_serial))) * qty;
     }
     return {
       cash: calcCashPrice(cash.toFixed(2)),

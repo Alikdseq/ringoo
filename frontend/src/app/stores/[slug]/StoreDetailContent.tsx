@@ -128,7 +128,17 @@ export function StoreDetailContent({ slug, initialStore }: Props) {
           />
           {!store.coordinates && (
             <p className="border-t border-border px-4 py-2 text-xs text-foreground-muted">
-              Координаты у этого магазина не заданы. Показываем общую карту.
+              Точная точка на карте пока не подтверждена.{' '}
+              <a
+                href={`https://yandex.ru/maps/?text=${encodeURIComponent(
+                  [store.city, store.address].filter(Boolean).join(', ')
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-brand underline-offset-2 hover:underline"
+              >
+                Открыть адрес в Яндекс Картах
+              </a>
             </p>
           )}
         </div>

@@ -92,10 +92,11 @@ class ManagerReviewsBySlugView(ListAPIView):
 
 def _public_store_queryset():
     """
-    Точки для покупателя: все активные Store.
-    is_warehouse — метка «Склад»/Apple Room для UI, не исключение из витрины.
+    Розничные точки для покупателя: активные Store без внутреннего склада.
+    is_warehouse=True (tech-sklad и аналоги) скрыты из публичного выбора,
+    но остаются активными для остатков, 1С и админки.
     """
-    return Store.objects.filter(is_active=True)
+    return Store.objects.filter(is_active=True, is_warehouse=False)
 
 
 class StoreListView(ListAPIView):
@@ -108,7 +109,8 @@ class StoreListView(ListAPIView):
     throttle_classes = [AnonReadRateThrottle, UserReadRateThrottle]
 
     def get_queryset(self):
-        qs = Store.objects.all().order_by("city", "name")
+        # Внутренний склад никогда не отдаём в публичный список.
+        qs = Store.objects.filter(is_warehouse=False).order_by("city", "name")
         is_active = self.request.query_params.get("is_active")
         if is_active is not None:
             if str(is_active).lower() in ("true", "1", "yes"):
@@ -149,7 +151,7 @@ class StoreDetailView(RetrieveAPIView):
 
     permission_classes = [AllowAny]
     serializer_class = StoreDetailSerializer
-    queryset = Store.objects.all()
+    queryset = _public_store_queryset()
     throttle_classes = [AnonReadRateThrottle, UserReadRateThrottle]
 
 
@@ -162,7 +164,7 @@ class StoreProductsBySlugView(ListAPIView):
 
     def get_queryset(self):
         store = get_object_or_404(
-            Store, slug=self.kwargs["slug"], is_active=True
+            Store, slug=self.kwargs["slug"], is_active=True, is_warehouse=False
         )
         has_stock = Stock.objects.filter(
             product_id=OuterRef("pk"),
@@ -195,7 +197,7 @@ class StockListView(ListAPIView):
     """
     Публичные остатки в магазине (GET /api/v1/stores/{id}/stock/).
 
-    ONEC-012: только активный магазин (включая «Склад»/is_warehouse);
+    ONEC-012: только активный розничный магазин (внутренний склад скрыт);
     только активные товары; серии агрегируются; reserved не отдаётся.
     """
 
@@ -205,7 +207,9 @@ class StockListView(ListAPIView):
 
     def get_queryset(self):
         # list() отдаёт агрегаты; queryset нужен DRF для pagination metadata.
-        store = get_object_or_404(Store, pk=self.kwargs.get("pk"), is_active=True)
+        store = get_object_or_404(
+            Store, pk=self.kwargs.get("pk"), is_active=True, is_warehouse=False
+        )
         return (
             Stock.objects.filter(
                 store_id=store.pk,
@@ -218,7 +222,9 @@ class StockListView(ListAPIView):
     def list(self, request, *args, **kwargs):
         from rest_framework.response import Response
 
-        store = get_object_or_404(Store, pk=self.kwargs.get("pk"), is_active=True)
+        store = get_object_or_404(
+            Store, pk=self.kwargs.get("pk"), is_active=True, is_warehouse=False
+        )
         rows = Stock.aggregated_public_stock_for_store(store.pk)
         page = self.paginate_queryset(rows)
         if page is not None:
@@ -228,8 +234,9 @@ class StockListView(ListAPIView):
 
 class ProductStockView(ListAPIView):
     """
-    Наличие товара во всех активных точках (GET /api/v1/products/{id}/stock/).
-    Включая Apple Room / «Склад» (is_warehouse — метка для клиента).
+    Наличие товара в активных розничных магазинах (GET /api/v1/products/{id}/stock/).
+    Внутренний склад (is_warehouse) не показывается построчно; его остаток
+    по-прежнему учитывается в агрегированном availability_status.
     Несколько серий одного магазина агрегируются в одну строку (ONEC-010).
     """
 
@@ -243,6 +250,7 @@ class ProductStockView(ListAPIView):
             Stock.objects.filter(
                 product_id=product_id,
                 store__is_active=True,
+                store__is_warehouse=False,
             )
             .select_related("product", "store")
             .order_by("store__city", "store__name")
@@ -251,9 +259,25 @@ class ProductStockView(ListAPIView):
     def list(self, request, *args, **kwargs):
         from rest_framework.response import Response
 
+        from apps.stores.models import Store
+        from integrations.onec.orders import INTERNAL_WAREHOUSE_SLUG
+
         product_id = self.kwargs.get("pk")
         rows = Stock.aggregated_public_stock_for_product(product_id)
+        internal = Store.objects.filter(
+            slug=INTERNAL_WAREHOUSE_SLUG, is_active=True
+        ).first()
+        internal_available = (
+            Stock.available_quantity_at_store(product_id, internal.pk) if internal else 0
+        )
         page = self.paginate_queryset(rows)
         if page is not None:
-            return self.get_paginated_response(page)
-        return Response(rows)
+            resp = self.get_paginated_response(page)
+            resp.data["internal_warehouse_available"] = internal_available
+            return resp
+        return Response(
+            {
+                "results": rows,
+                "internal_warehouse_available": internal_available,
+            }
+        )

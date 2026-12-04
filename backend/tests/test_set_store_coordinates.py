@@ -45,21 +45,27 @@ class SetStoreCoordinatesCommandTests(TestCase):
                 is_warehouse=(slug == "tech-sklad"),
             )
 
-    def test_data_file_has_nine_slugs_and_eight_coords(self):
+    def test_data_file_has_nine_slugs_and_seven_confirmed_coords(self):
         self.assertEqual(len(self.rows), 9)
         with_coords = [r for r in self.rows if r.get("latitude") and r.get("longitude")]
         skipped = [r for r in self.rows if r.get("status") == "skipped_no_physical_address"]
-        self.assertEqual(len(with_coords), 8)
+        pending = [r for r in self.rows if r.get("status") == "pending_verified_coords"]
+        self.assertEqual(len(with_coords), 7)
         self.assertEqual(len(skipped), 1)
         self.assertEqual(skipped[0]["slug"], "tech-sklad")
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["slug"], "kosta-199")
         coords = {(r["latitude"], r["longitude"]) for r in with_coords}
-        self.assertEqual(len(coords), 8)
+        self.assertEqual(len(coords), 7)
 
     def test_expected_addresses_and_coordinates_in_json(self):
         by_slug = {r["slug"]: r for r in self.rows}
         self.assertEqual(by_slug["ardon-sovetov-1"]["address"], "ул. Советов, 1Б")
-        self.assertEqual(by_slug["kosta-199"]["address"], "ул. Коста, 201")
-        self.assertEqual(by_slug["kosta-199"]["name"], "Коста, 201")
+        self.assertEqual(by_slug["kosta-199"]["address"], "просп. Коста, 199")
+        self.assertEqual(by_slug["kosta-199"]["name"], "Коста, 199")
+        self.assertIsNone(by_slug["kosta-199"]["latitude"])
+        self.assertIsNone(by_slug["kosta-199"]["longitude"])
+        self.assertEqual(by_slug["kosta-199"]["status"], "pending_verified_coords")
         self.assertEqual(by_slug["beslan-sigova-52"]["latitude"], "43.191335")
         self.assertEqual(by_slug["beslan-sigova-52"]["longitude"], "44.542137")
         self.assertEqual(by_slug["vatutina-33"]["latitude"], "43.029111")
@@ -70,9 +76,16 @@ class SetStoreCoordinatesCommandTests(TestCase):
         self.assertEqual(by_slug["dovatora-5"]["longitude"], "44.662107")
         self.assertEqual(by_slug["kirova-41"]["latitude"], "43.035510")
         self.assertEqual(by_slug["kirova-41"]["longitude"], "44.682544")
-        self.assertEqual(by_slug["kosta-199"]["latitude"], "43.032086")
-        self.assertEqual(by_slug["kosta-199"]["longitude"], "44.666319")
         self.assertIsNone(by_slug["tech-sklad"]["latitude"])
+        # Старые координаты Коста 201 не должны числиться подтверждёнными для 199.
+        self.assertNotIn(
+            ("43.032086", "44.666319"),
+            {
+                (r["latitude"], r["longitude"])
+                for r in self.rows
+                if r.get("latitude") and r.get("longitude")
+            },
+        )
 
     def test_dry_run_does_not_write(self):
         out = StringIO()
@@ -96,10 +109,10 @@ class SetStoreCoordinatesCommandTests(TestCase):
 
         kosta = Store.objects.get(slug="kosta-199")
         self.assertEqual(kosta.slug, "kosta-199")
-        self.assertEqual(kosta.address, "ул. Коста, 201")
-        self.assertEqual(kosta.name, "Коста, 201")
-        self.assertEqual(kosta.latitude, Decimal("43.032086"))
-        self.assertEqual(kosta.longitude, Decimal("44.666319"))
+        self.assertEqual(kosta.address, "просп. Коста, 199")
+        self.assertEqual(kosta.name, "Коста, 199")
+        self.assertIsNone(kosta.latitude)
+        self.assertIsNone(kosta.longitude)
 
         dovatora = Store.objects.get(slug="dovatora-5")
         self.assertEqual(dovatora.latitude, Decimal("43.014136"))
@@ -118,14 +131,31 @@ class SetStoreCoordinatesCommandTests(TestCase):
             for s in Store.objects.filter(is_active=True)
             if s.latitude is not None and s.longitude is not None
         ]
-        self.assertEqual(len(markers_ready), 8)
+        self.assertEqual(len(markers_ready), 7)
+
+    def test_apply_clears_stale_kosta_201_coordinates(self):
+        kosta = Store.objects.get(slug="kosta-199")
+        kosta.name = "Коста, 201"
+        kosta.address = "ул. Коста, 201"
+        kosta.latitude = Decimal("43.032086")
+        kosta.longitude = Decimal("44.666319")
+        kosta.save(
+            update_fields=["name", "address", "latitude", "longitude", "updated_at"]
+        )
+
+        call_command("set_store_coordinates", "--apply")
+        kosta.refresh_from_db()
+        self.assertEqual(kosta.name, "Коста, 199")
+        self.assertEqual(kosta.address, "просп. Коста, 199")
+        self.assertIsNone(kosta.latitude)
+        self.assertIsNone(kosta.longitude)
 
     def test_reapply_is_idempotent(self):
         call_command("set_store_coordinates", "--apply")
         call_command("set_store_coordinates", "--apply")
         kosta = Store.objects.get(slug="kosta-199")
-        self.assertEqual(kosta.address, "ул. Коста, 201")
-        self.assertEqual(kosta.latitude, Decimal("43.032086"))
+        self.assertEqual(kosta.address, "просп. Коста, 199")
+        self.assertIsNone(kosta.latitude)
 
     def test_apply_skips_existing_coords_without_force(self):
         call_command("set_store_coordinates", "--apply")

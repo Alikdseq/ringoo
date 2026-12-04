@@ -168,8 +168,8 @@ class TestAdminIntegrityChains(TestCase):
         self.assertEqual(ok.status_code, 200, ok.content)
         self.assertEqual(ok.json()["status"], Order.STATUS_CONFIRMED)
 
-    def test_store_warehouse_fields_and_public_inclusion(self):
-        """is_warehouse — UI-метка; точка остаётся в публичном списке (BLOCK 2+)."""
+    def test_store_warehouse_fields_and_public_exclusion(self):
+        """is_warehouse скрывает точку из публичного списка; админка видит склад."""
         self.client.force_authenticate(user=self.staff_full)
         r = self.client.post(
             "/api/v1/admin/stores/create/",
@@ -194,9 +194,7 @@ class TestAdminIntegrityChains(TestCase):
         results = pub.json()["results"]
         slugs = [s["slug"] for s in results]
         self.assertIn("center", slugs)
-        self.assertIn("apple-room-wh", slugs)
-        by_slug = {s["slug"]: s for s in results}
-        self.assertTrue(by_slug["apple-room-wh"]["is_warehouse"])
+        self.assertNotIn("apple-room-wh", slugs)
 
     def test_blocked_user_cannot_login(self):
         user = CustomUser.objects.create_user("79990000020", password="secretpass123")

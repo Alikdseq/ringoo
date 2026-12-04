@@ -18,8 +18,10 @@ export type ProductDisplayPrice = {
   discount_percent: number;
   /** Цена при оплате наличными = base. */
   cash_price: string;
-  /** Цена при безналичной оплате = base × 1.20. */
+  /** Безнал: серийный = base × 1.20; несерийный = base. */
   non_cash_price: string;
+  /** Серийный товар (наценка 20% на безнал). */
+  is_serial: boolean;
 };
 
 /** Безналичные способы оплаты Order.payment_type. */
@@ -76,18 +78,21 @@ export function calcCashPrice(base: string | number): string {
   return kopecksToMoney(moneyToKopecks(base));
 }
 
-/** non_cash_price = base × 1.20 (целочисленно по копейкам). */
-export function calcNonCashPrice(base: string | number): string {
+/** non_cash_price для серийного = base × 1.20 (целочисленно по копейкам). */
+export function calcNonCashPrice(base: string | number, isSerial = true): string {
+  if (!isSerial) return calcCashPrice(base);
   const marked = (moneyToKopecks(base) * 120n) / 100n;
   return kopecksToMoney(marked);
 }
 
 export function unitPriceForPayment(
   base: string | number,
-  paymentType: string | null | undefined
+  paymentType: string | null | undefined,
+  isSerial = true
 ): string {
+  if (!isSerial) return calcCashPrice(base);
   if (paymentType === 'cash') return calcCashPrice(base);
-  return calcNonCashPrice(base);
+  return calcNonCashPrice(base, true);
 }
 
 export function formatMoneyRu(value: string | number): string {
@@ -104,13 +109,20 @@ export function formatMoneyRu(value: string | number): string {
 export function resolveProductDisplayPrice(
   product: Pick<
     Product,
-    'price' | 'old_price' | 'discount_percent' | 'colors' | 'cash_price' | 'non_cash_price'
+    | 'price'
+    | 'old_price'
+    | 'discount_percent'
+    | 'colors'
+    | 'cash_price'
+    | 'non_cash_price'
+    | 'is_serial'
   >,
   colorId?: string | null
 ): ProductDisplayPrice {
   const color = findColor(product.colors, colorId);
   const basePrice = parseAmount(product.price) ?? 0;
   const baseOld = parseAmount(product.old_price);
+  const isSerial = Boolean(product.is_serial);
 
   const colorPrice = color ? parseAmount(color.price ?? undefined) : null;
   const colorOld = color ? parseAmount(color.old_price ?? undefined) : null;
@@ -128,8 +140,10 @@ export function resolveProductDisplayPrice(
     color?.non_cash_price || (colorPrice == null ? product.non_cash_price : null);
 
   const cashFinal = apiCash ? calcCashPrice(apiCash) : calcCashPrice(priceNum);
-  // apiNonCash уже содержит ×1.20 — только квантуем; иначе считаем от base.
-  const nonCashFinal = apiNonCash ? calcCashPrice(apiNonCash) : calcNonCashPrice(priceNum);
+  // API уже посчитал с учётом is_serial — только квантуем; иначе считаем от base.
+  const nonCashFinal = apiNonCash
+    ? calcCashPrice(apiNonCash)
+    : calcNonCashPrice(priceNum, isSerial);
 
   return {
     price: String(priceNum),
@@ -137,5 +151,6 @@ export function resolveProductDisplayPrice(
     discount_percent: discount > 0 ? discount : 0,
     cash_price: cashFinal,
     non_cash_price: nonCashFinal,
+    is_serial: isSerial,
   };
 }

@@ -30,7 +30,8 @@ def _admin_orders_queryset(request):
     """Общие фильтры списка/экспорта заказов для admin_api."""
     qs = (
         Order.objects.filter(admin_deleted_at__isnull=True)
-        .prefetch_related("items", "manager_rating", "payments")
+        .select_related("store")
+        .prefetch_related("items__source_store", "manager_rating", "payments")
         .order_by("-created_at")
     )
 
@@ -152,8 +153,10 @@ class OrderAdminUpdateView(RetrieveUpdateAPIView):
     """
 
     permission_classes = admin_permissions(RINGOO_GROUP_ORDERS)
-    queryset = Order.objects.filter(admin_deleted_at__isnull=True).prefetch_related(
-        "items", "payments", "manager_rating"
+    queryset = (
+        Order.objects.filter(admin_deleted_at__isnull=True)
+        .select_related("store")
+        .prefetch_related("items__source_store", "payments", "manager_rating")
     )
     http_method_names = ["get", "patch", "delete", "head", "options"]
     lookup_url_kwarg = "pk"
@@ -252,6 +255,47 @@ class OrderAdminUpdateView(RetrieveUpdateAPIView):
             changes={"status": {"old": old_status, "new": instance.status}},
         )
         return Response(OrderSerializer(instance).data)
+
+
+class OrderAdminConfirmArrivalView(APIView):
+    """
+    POST /api/v1/admin/orders/{id}/confirm-arrival/
+    Подтверждение прибытия товара со внутреннего склада в магазин выдачи.
+    Не переводит заказ в ready и не шлёт уведомление покупателю.
+    """
+
+    permission_classes = admin_permissions(RINGOO_GROUP_ORDERS)
+
+    def post(self, request, pk):
+        from apps.orders.services import TransferConfirmError, confirm_order_transfer_arrival
+
+        try:
+            order = Order.objects.get(pk=pk, admin_deleted_at__isnull=True)
+        except Order.DoesNotExist:
+            return Response({"detail": "Заказ не найден."}, status=status.HTTP_404_NOT_FOUND)
+
+        old_state = order.transfer_state
+        try:
+            updated = confirm_order_transfer_arrival(order)
+        except TransferConfirmError as exc:
+            return Response(
+                {"detail": exc.message, "code": exc.code},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        log_admin_action(
+            request,
+            action="order_confirm_transfer_arrival",
+            model_name="orders.Order",
+            object_id=str(updated.pk),
+            object_repr=updated.order_number,
+            changes={
+                "transfer_state": {
+                    "old": old_state,
+                    "new": updated.transfer_state,
+                }
+            },
+        )
+        return Response(OrderSerializer(updated).data)
 
 
 class OrderAdminExportView(APIView):

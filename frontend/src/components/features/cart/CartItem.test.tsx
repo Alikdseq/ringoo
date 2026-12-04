@@ -16,6 +16,7 @@ const item: CartItemType = {
     slug: 'test-product',
     price: '1000.00',
     old_price: null,
+    is_serial: true,
     rating: 4.5,
     reviews_count: 10,
     category: {
@@ -34,7 +35,9 @@ describe('CartItem', () => {
     render(<CartItem item={item} onIncrease={vi.fn()} onDecrease={vi.fn()} onRemove={vi.fn()} />);
 
     expect(screen.getByText('Тестовый товар')).toBeInTheDocument();
-    expect(screen.getByText('2000.00 ₽')).toBeInTheDocument();
+    // formatMoneyRu → «2 400» (безнал 1200 × 2) и «2 000» (наличные)
+    expect(screen.getByText(/2\s*400/)).toBeInTheDocument();
+    expect(screen.getByText(/2\s*000/)).toBeInTheDocument();
   });
 
   it('calls handlers on actions', () => {

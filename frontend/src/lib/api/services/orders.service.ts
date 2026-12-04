@@ -125,6 +125,12 @@ export async function softDeleteAdminOrder(id: string): Promise<void> {
   await apiClient.delete(`/admin/orders/${id}/`);
 }
 
+/** Админ: подтверждение прибытия товара со склада в магазин выдачи. */
+export async function confirmAdminOrderArrival(id: string): Promise<Order> {
+  const { data } = await apiClient.post<Order>(`/admin/orders/${id}/confirm-arrival/`);
+  return data;
+}
+
 /**
  * Рейтинг менеджеров: средняя оценка, количество, последние отзывы (для «О нас» и ЛК).
  */

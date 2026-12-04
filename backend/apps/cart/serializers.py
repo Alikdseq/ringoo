@@ -76,7 +76,7 @@ class CartItemCreateSerializer(serializers.Serializer):
             return value
         from apps.stores.models import Store
 
-        if not Store.objects.filter(pk=value, is_active=True).exists():
+        if not Store.objects.filter(pk=value, is_active=True, is_warehouse=False).exists():
             raise serializers.ValidationError("Магазин не найден или неактивен.")
         return value
 

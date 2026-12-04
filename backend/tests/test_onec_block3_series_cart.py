@@ -335,12 +335,20 @@ class WarehousePointTests(TestCase):
         )
         self.client = APIClient()
 
-    def test_warehouse_counts_and_orderable(self):
+    def test_warehouse_counts_but_not_public_pickup(self):
         Stock.objects.create(product=self.product, store=self.tech, quantity=4, reserved_quantity=0)
         self.assertTrue(self.tech.is_warehouse)
         self.assertTrue(self.tech.is_active)
         self.assertEqual(Stock.available_quantity_retail(self.product.pk), 4)
+        # Без store — складской остаток позволяет добавить в корзину.
         resp = self.client.post(
+            "/api/v1/cart/items/",
+            {"product": str(self.product.pk), "quantity": 1},
+            format="json",
+        )
+        self.assertIn(resp.status_code, (200, 201))
+        # С явным store=склад — отказ.
+        resp_wh = self.client.post(
             "/api/v1/cart/items/",
             {
                 "product": str(self.product.pk),
@@ -349,7 +357,7 @@ class WarehousePointTests(TestCase):
             },
             format="json",
         )
-        self.assertIn(resp.status_code, (200, 201))
+        self.assertEqual(resp_wh.status_code, 400)
         from apps.orders.serializers import OrderCreateSerializer
 
         s = OrderCreateSerializer(
@@ -371,7 +379,8 @@ class WarehousePointTests(TestCase):
                 "consent_offer": True,
             }
         )
-        self.assertTrue(s.is_valid(), s.errors)
+        self.assertFalse(s.is_valid())
+        self.assertIn("store", s.errors)
 
 
 class SeriesIdImportTests(TestCase):

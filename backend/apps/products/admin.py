@@ -79,6 +79,7 @@ class ProductAdmin(admin.ModelAdmin):
         "category",
         "price",
         "old_price",
+        "is_serial",
         "is_active",
         "is_featured",
         "created_at",
@@ -86,9 +87,9 @@ class ProductAdmin(admin.ModelAdmin):
     # brand остаётся в БД/импорте/поиске, но скрыт в форме карточки товара.
     exclude = ("brand",)
     search_fields = ("title", "slug", "sku", "brand", "onec_code")
-    list_filter = ("is_active", "is_featured", "category")
+    list_filter = ("is_active", "is_serial", "is_featured", "category")
     prepopulated_fields = {"slug": ("title",)}
-    readonly_fields = ("id", "created_at", "updated_at")
+    readonly_fields = ("id", "created_at", "updated_at", "is_serial")
     inlines = [ProductColorInline, ProductImageInline, ProductSpecInline]
 
     def get_search_results(self, request, queryset, search_term):

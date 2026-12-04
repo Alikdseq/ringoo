@@ -51,7 +51,7 @@ export function benefitsItems(mode: UiMode): BenefitCopy[] {
     },
     {
       id: 'stores',
-      title: '9 магазинов',
+      title: '8 магазинов',
       subtitle: mode === 'svoi' ? 'Рядом — заходи в гости.' : 'Сеть точек во Владикавказе и республике.',
     },
     {

@@ -1256,6 +1256,13 @@ def _apply_catalog_import_plan(
             )
         code_to_category[action.onec_code] = cat
 
+    # Серийность по seriesID в строках остатков текущего плана (не по нулевому qty).
+    serial_codes_from_plan = {
+        (st.onec_code or "").strip()
+        for st in plan.stocks
+        if (st.onec_code or "").strip() and (st.series_id or "").strip()
+    }
+
     created_products = 0
     updated_products = 0
     for action in plan.products:
@@ -1270,13 +1277,19 @@ def _apply_catalog_import_plan(
         if price is None:
             continue
 
+        marked_serial = action.onec_code in serial_codes_from_plan
         if action.action == "update" and action.site_id:
             product = Product.objects.get(pk=action.site_id)
             product.title = action.name
             product.onec_code = action.onec_code
             product.category = category
             product.price = price
-            product.save(update_fields=["title", "onec_code", "category", "price", "updated_at"])
+            update_fields = ["title", "onec_code", "category", "price", "updated_at"]
+            # Sticky: seriesID подтверждает серийность; отсутствие строк не сбрасывает.
+            if marked_serial and not product.is_serial:
+                product.is_serial = True
+                update_fields.append("is_serial")
+            product.save(update_fields=update_fields)
             updated_products += 1
         else:
             slug = unique_product_slug(slugify(action.name) or action.onec_code)
@@ -1288,6 +1301,7 @@ def _apply_catalog_import_plan(
                 category=category,
                 price=price,
                 is_active=True,
+                is_serial=marked_serial,
             )
             created_products += 1
 
@@ -1374,6 +1388,13 @@ def _apply_catalog_import_plan(
         stock_zeros = zr["applied"]
         stock_skipped_idempotent += zr["skipped_idempotent"]
 
+    # Sticky-лаatching и для skip-карточек: любой seriesID в upsert → is_serial=True.
+    if serial_codes_from_plan:
+        Product.objects.filter(
+            onec_code__in=serial_codes_from_plan,
+            is_serial=False,
+        ).update(is_serial=True)
+
     reserved_over = diagnose_reserved_over_quantity()
     return {
         "categories": len(code_to_category),
@@ -1385,6 +1406,7 @@ def _apply_catalog_import_plan(
         "stores_linked": len(store_by_wid),
         "run_id": run_id,
         "reserved_over_quantity_count": reserved_over["anomaly_count"],
+        "serial_codes_latched": len(serial_codes_from_plan),
     }
 
 

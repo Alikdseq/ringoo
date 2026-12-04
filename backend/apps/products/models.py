@@ -177,6 +177,16 @@ class Product(models.Model):
     rating = models.FloatField(default=0.0, verbose_name="Рейтинг")
     reviews_count = models.IntegerField(default=0, verbose_name="Количество отзывов")
     is_active = models.BooleanField(default=True, verbose_name="Активен")
+    is_serial = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name="Серийный товар",
+        help_text=(
+            "True, если в выгрузке 1С для номенклатуры встречался seriesID. "
+            "Признак номенклатуры: не сбрасывается при нулевом остатке. "
+            "Для серийных действует наценка 20% на безнал."
+        ),
+    )
     is_featured = models.BooleanField(default=False, verbose_name="Рекомендуемый")
     show_in_popular_now = models.BooleanField(
         default=False,

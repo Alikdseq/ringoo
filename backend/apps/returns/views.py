@@ -65,6 +65,7 @@ def _serialize_return(rr: ReturnRequest) -> dict:
                 "color_id": str(it.color_id) if it.color_id else None,
                 "condition": it.condition,
                 "restocked_quantity": it.restocked_quantity,
+                "restock_store_id": str(it.restock_store_id) if it.restock_store_id else None,
             }
             for it in rr.items.all()
         ],

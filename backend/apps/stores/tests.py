@@ -151,7 +151,7 @@ class TestStoreListView(TestCase):
         results = response.json()["results"]
         self.assertIsNotNone(results[0].get("coordinates"))
 
-    def test_list_includes_is_warehouse_with_flag(self):
+    def test_list_excludes_is_warehouse(self):
         Store.objects.create(
             name="Склад",
             slug="wh-only",
@@ -167,8 +167,7 @@ class TestStoreListView(TestCase):
         results = response.json()["results"]
         by_slug = {s["slug"]: s for s in results}
         self.assertIn("active-store", by_slug)
-        self.assertIn("wh-only", by_slug)
-        self.assertTrue(by_slug["wh-only"]["is_warehouse"])
+        self.assertNotIn("wh-only", by_slug)
         self.assertFalse(by_slug["active-store"]["is_warehouse"])
 
 
@@ -191,7 +190,7 @@ class TestStoreDetailView(TestCase):
         self.assertEqual(data["slug"], "detail-store")
         self.assertIn("coordinates", data)
 
-    def test_retrieve_warehouse_returns_200_with_flag(self):
+    def test_retrieve_warehouse_returns_404(self):
         wh = Store.objects.create(
             name="Склад",
             slug="only-wh",
@@ -203,8 +202,7 @@ class TestStoreDetailView(TestCase):
         )
         url = reverse("api_v1:stores:store-detail", kwargs={"pk": wh.pk})
         response = self.client.get(url)
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["is_warehouse"])
+        self.assertEqual(response.status_code, 404)
 
 
 class TestStockListView(TestCase):
@@ -256,7 +254,7 @@ class TestProductStockView(TestCase):
         self.assertEqual(quantities[str(self.store1.id)], 3)
         self.assertEqual(quantities[str(self.store2.id)], 7)
 
-    def test_list_product_stock_includes_warehouse(self):
+    def test_list_product_stock_excludes_warehouse(self):
         wh = Store.objects.create(
             name="WH",
             slug="m-wh",
@@ -272,7 +270,9 @@ class TestProductStockView(TestCase):
         self.assertEqual(response.status_code, 200)
         store_ids = {r["store"] for r in response.json()["results"]}
         self.assertIn(str(self.store1.id), store_ids)
-        self.assertIn(str(wh.id), store_ids)
+        self.assertNotIn(str(wh.id), store_ids)
+        # Остаток склада по-прежнему учитывается в агрегированном наличии.
+        self.assertGreaterEqual(Stock.available_quantity_retail(self.product.pk), 99)
 
     def test_hides_stores_with_zero_or_reserved_only(self):
         store_zero = Store.objects.create(
