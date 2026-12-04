@@ -113,6 +113,8 @@ export interface ProductDetail extends Omit<Product, 'colors'> {
   /** Варианты цвета (PDP); пусто — одна общая галерея */
   colors?: ProductColor[];
   stock: Stock[];
+  /** Остаток внутреннего склада tech-sklad (отдельная строка, не точка самовывоза). */
+  internal_warehouse_available?: number;
   is_in_user_cart: boolean;
   created_at: string;
   updated_at: string;

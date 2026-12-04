@@ -299,10 +299,10 @@ class OrderListCreateView(APIView):
                     InsufficientStockAtStore,
                     plan_and_reserve_at_store,
                     plan_and_reserve_for_pickup,
-                    TRANSFER_PICKUP_SLUGS,
                 )
 
-                # Резерв в магазине выдачи; для Ватутина — добор с tech-sklad.
+                # Самовывоз: точка выдачи + возможные источники (retail / tech-sklad→Ватутина).
+                # Доставка: комплектация только в выбранном магазине.
                 if not store_id:
                     raise InsufficientStockError()
 
@@ -316,10 +316,7 @@ class OrderListCreateView(APIView):
                     if not product:
                         raise InsufficientStockError()
                     try:
-                        if (
-                            attrs.get("delivery_type") == Order.DELIVERY_PICKUP
-                            and pickup_store.slug in TRANSFER_PICKUP_SLUGS
-                        ):
+                        if attrs.get("delivery_type") == Order.DELIVERY_PICKUP:
                             lines, needs_transfer = plan_and_reserve_for_pickup(
                                 product=product,
                                 quantity=it["quantity"],
@@ -384,7 +381,8 @@ class OrderListCreateView(APIView):
             if cache_key:
                 cache.delete(cache_key)
             detail = (
-                "Недостаточно товара в выбранном магазине. " "Выберите магазин, где все позиции корзины есть в наличии."
+                "Недостаточно товара для выбранной точки получения. "
+                "Выберите другой магазин или уменьшите количество."
             )
             return Response(
                 {"code": "INSUFFICIENT_STOCK", "detail": detail},

@@ -446,7 +446,7 @@ export default function AdminOrdersPage() {
                 {(selectedOrder.transfer_state ?? 'none') !== 'none' && (
                   <Card className="border-amber-200 bg-amber-50/60">
                     <div className="mb-2 text-sm font-semibold text-zinc-900">
-                      Перемещение со склада
+                      Перемещение в магазин выдачи
                     </div>
                     <div className="space-y-1 text-sm text-zinc-700">
                       <p>

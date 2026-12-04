@@ -105,7 +105,7 @@ export function StoreSelector({
                   <p className="font-medium text-zinc-900 dark:text-zinc-50">{store.name}</p>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     {store.city}, {store.address}
-                    {disabled ? ' — нет полного наличия для корзины' : ''}
+                    {disabled ? ' — нельзя обеспечить весь заказ для этой точки' : ''}
                   </p>
                 </li>
               );

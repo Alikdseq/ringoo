@@ -135,6 +135,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
   const ratingValue = Number(product.rating ?? 0);
 
   const stockList = product.stock ?? [];
+  const warehouseAvailable = Math.max(0, Number(product.internal_warehouse_available ?? 0) || 0);
   // ONEC-010: суммируем серии одного магазина (на случай сырых строк без агрегации API).
   const productStores = (() => {
     const byStore = new Map<string, number>();
@@ -160,6 +161,9 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
     selectedStoreId == null
       ? null
       : (productStores.find(item => item.store.id === selectedStoreId)?.quantity ?? 0);
+
+  const hasAnyAvailability =
+    productStores.length > 0 || warehouseAvailable > 0;
 
   const isOutOfStock =
     product.availability_status === 'out_of_stock' ||
@@ -206,9 +210,9 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
               )}
             </div>
 
-            <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+            <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
               <div className="min-w-0 flex-1">
-                <h1 className="text-2xl font-semibold leading-tight tracking-tight text-foreground sm:text-3xl lg:max-w-[28rem] lg:text-5xl">
+                <h1 className="min-w-0 break-words text-2xl font-semibold leading-tight tracking-tight text-foreground sm:text-3xl lg:max-w-[28rem] lg:text-5xl">
                   {product.title ?? 'Без названия'}
                 </h1>
                 {(() => {
@@ -222,7 +226,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
               </div>
               <div
                 ref={priceRef}
-                className="relative shrink-0 text-left sm:text-right"
+                className="relative min-w-0 shrink-0 text-left lg:text-right"
                 data-seo-price={displayPrice.price ?? ''}
               >
                 <DualPrice
@@ -352,7 +356,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
           )}
         </section>
 
-        {productStores.length > 0 && (
+        {hasAnyAvailability && (
           <section className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
             <div>
               <h2 className="mb-3 text-lg font-semibold text-foreground">Наличие в магазинах</h2>
@@ -375,22 +379,41 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
                             {store.city}, {store.address}
                           </p>
                         </div>
-                        <span className="text-xs text-foreground-muted">Доступно: {quantity}</span>
+                        <span className="text-xs text-foreground-muted">
+                          {quantity} шт. в наличии
+                        </span>
                       </div>
                     </li>
                   ))}
+                  {warehouseAvailable > 0 ? (
+                    <li className="px-4 py-3" data-testid="internal-warehouse-stock-row">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-medium text-foreground">Склад</p>
+                          <p className="text-xs text-foreground-muted">
+                            Внутренний склад · самовывоз через Ватутина
+                          </p>
+                        </div>
+                        <span className="text-xs text-foreground-muted">
+                          {warehouseAvailable} шт. в наличии
+                        </span>
+                      </div>
+                    </li>
+                  ) : null}
                 </ul>
               </div>
             </div>
 
-            <div>
-              <h2 className="mb-3 text-lg font-semibold text-foreground">Магазины на карте</h2>
-              <StoresMap
-                stores={productStores.map(item => item.store)}
-                selectedStoreId={selectedStoreId}
-                onSelectStore={setSelectedStoreId}
-              />
-            </div>
+            {productStores.length > 0 ? (
+              <div>
+                <h2 className="mb-3 text-lg font-semibold text-foreground">Магазины на карте</h2>
+                <StoresMap
+                  stores={productStores.map(item => item.store)}
+                  selectedStoreId={selectedStoreId}
+                  onSelectStore={setSelectedStoreId}
+                />
+              </div>
+            ) : null}
           </section>
         )}
 

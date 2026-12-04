@@ -275,6 +275,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     cash_price = serializers.SerializerMethodField()
     non_cash_price = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
+    internal_warehouse_available = serializers.SerializerMethodField()
     availability_status = serializers.SerializerMethodField()
     is_in_user_cart = serializers.SerializerMethodField()
 
@@ -309,6 +310,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "specs",
             "discount_percent",
             "stock",
+            "internal_warehouse_available",
             "availability_status",
             "is_in_user_cart",
             "created_at",
@@ -344,16 +346,32 @@ class ProductDetailSerializer(serializers.ModelSerializer):
 
     def get_stock(self, obj):
         """
-        Наличие в активных точках (включая склад/Apple Room).
+        Наличие в активных розничных магазинах (без внутреннего склада).
         Одна запись на магазин: серии суммируются (ONEC-010).
         """
         return self._public_stock_cached(obj)
 
+    def get_internal_warehouse_available(self, obj) -> int:
+        """Доступный остаток на tech-sklad отдельной цифрой (не смешивается с retail rows)."""
+        try:
+            from apps.stores.models import Stock, Store
+            from integrations.onec.orders import INTERNAL_WAREHOUSE_SLUG
+
+            internal = Store.objects.filter(
+                slug=INTERNAL_WAREHOUSE_SLUG, is_active=True
+            ).first()
+            if internal is None:
+                return 0
+            return int(Stock.available_quantity_at_store(obj.pk, internal.pk))
+        except (ImportError, AttributeError, TypeError, ValueError):
+            return 0
+
     def get_availability_status(self, obj):
-        """Статус наличия: in_stock | out_of_stock (влияет на «В корзину»)."""
+        """Статус наличия: in_stock | out_of_stock (retail + внутренний склад)."""
         rows = self._public_stock_cached(obj)
-        total = sum(int(r.get("available_quantity") or 0) for r in rows)
-        return "in_stock" if total > 0 else "out_of_stock"
+        retail_total = sum(int(r.get("available_quantity") or 0) for r in rows)
+        warehouse_total = self.get_internal_warehouse_available(obj)
+        return "in_stock" if (retail_total + warehouse_total) > 0 else "out_of_stock"
 
     def get_is_in_user_cart(self, obj):
         """True, если товар в корзине авторизованного пользователя."""

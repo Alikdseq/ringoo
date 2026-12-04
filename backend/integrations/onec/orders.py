@@ -552,11 +552,15 @@ def plan_and_reserve_for_pickup(
     pickup_store,
 ) -> tuple[list[dict[str, Any]], bool]:
     """
-    Самовывоз: сначала резерв в магазине выдачи, остаток — на tech-sklad
-    (только если pickup_store.slug ∈ TRANSFER_PICKUP_SLUGS).
+    Самовывоз: точка выдачи = pickup_store, источники резерва могут отличаться.
+
+    Порядок источников:
+    1) локальный остаток pickup_store;
+    2) tech-sklad — только если pickup_store.slug ∈ TRANSFER_PICKUP_SLUGS;
+    3) остальные активные розничные магазины (is_warehouse=False), по city/name.
 
     Возвращает (lines, needs_transfer).
-    lines содержат source_store_id.
+    lines содержат source_store_id. Остатки склада и магазинов не смешиваются в одну цифру.
     """
     from apps.stores.models import Store
 
@@ -586,37 +590,104 @@ def plan_and_reserve_for_pickup(
             )
         )
 
-    if remaining > 0:
-        if pickup_slug not in TRANSFER_PICKUP_SLUGS:
-            raise InsufficientStockAtStore()
+    if remaining > 0 and pickup_slug in TRANSFER_PICKUP_SLUGS:
         internal = (
             Store.objects.select_for_update()
             .filter(slug=INTERNAL_WAREHOUSE_SLUG, is_active=True)
             .first()
         )
-        if internal is None:
-            raise InsufficientStockAtStore()
-        wh_serials, wh_blank = _plan_take_at_store(
-            product_id=product.pk, store_id=internal.pk, quantity=remaining
-        )
-        wh_taken = len(wh_serials) + wh_blank
-        if wh_taken < remaining:
-            raise InsufficientStockAtStore()
-        lines.extend(
-            _reserve_planned(
-                product=product,
-                price=price,
-                store_id=internal.pk,
-                serials=wh_serials,
-                blank_qty=wh_blank,
-                source="plan_and_reserve_for_pickup",
+        if internal is not None:
+            wh_serials, wh_blank = _plan_take_at_store(
+                product_id=product.pk, store_id=internal.pk, quantity=remaining
             )
-        )
-        needs_transfer = True
+            wh_taken = len(wh_serials) + wh_blank
+            if wh_taken:
+                lines.extend(
+                    _reserve_planned(
+                        product=product,
+                        price=price,
+                        store_id=internal.pk,
+                        serials=wh_serials,
+                        blank_qty=wh_blank,
+                        source="plan_and_reserve_for_pickup",
+                    )
+                )
+                remaining -= wh_taken
+                needs_transfer = True
 
-    if not lines:
+    if remaining > 0:
+        donor_stores = list(
+            Store.objects.select_for_update()
+            .filter(is_active=True, is_warehouse=False)
+            .exclude(pk=pickup_id)
+            .order_by("city", "name", "pk")
+        )
+        for donor in donor_stores:
+            if remaining <= 0:
+                break
+            d_serials, d_blank = _plan_take_at_store(
+                product_id=product.pk, store_id=donor.pk, quantity=remaining
+            )
+            d_taken = len(d_serials) + d_blank
+            if d_taken <= 0:
+                continue
+            lines.extend(
+                _reserve_planned(
+                    product=product,
+                    price=price,
+                    store_id=donor.pk,
+                    serials=d_serials,
+                    blank_qty=d_blank,
+                    source="plan_and_reserve_for_pickup",
+                )
+            )
+            remaining -= d_taken
+            needs_transfer = True
+
+    if remaining > 0 or not lines:
         raise InsufficientStockAtStore()
     return lines, needs_transfer
+
+
+def can_fulfill_pickup_quantity(
+    *,
+    product_id,
+    quantity: int,
+    pickup_store,
+) -> bool:
+    """
+    Проверка без резерва: можно ли обеспечить quantity для точки выдачи
+    по тем же правилам, что plan_and_reserve_for_pickup.
+    """
+    from apps.stores.models import Stock, Store
+
+    need = int(quantity)
+    if need <= 0:
+        return True
+
+    pickup_id = pickup_store.pk if hasattr(pickup_store, "pk") else pickup_store
+    pickup_slug = getattr(pickup_store, "slug", "") or ""
+
+    available = Stock.available_quantity_at_store(product_id, pickup_id)
+
+    if pickup_slug in TRANSFER_PICKUP_SLUGS:
+        internal = Store.objects.filter(
+            slug=INTERNAL_WAREHOUSE_SLUG, is_active=True
+        ).first()
+        if internal is not None:
+            available += Stock.available_quantity_at_store(product_id, internal.pk)
+
+    donor_ids = (
+        Store.objects.filter(is_active=True, is_warehouse=False)
+        .exclude(pk=pickup_id)
+        .values_list("pk", flat=True)
+    )
+    for donor_id in donor_ids:
+        available += Stock.available_quantity_at_store(product_id, donor_id)
+        if available >= need:
+            return True
+
+    return available >= need
 
 
 def release_order_item_reservations(order, *, reason: str = "order_release") -> None:

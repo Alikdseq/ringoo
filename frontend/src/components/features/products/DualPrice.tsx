@@ -60,7 +60,7 @@ export function DualPrice({
     if (single) {
       return (
         <div className={cn('flex min-w-0 max-w-full flex-col gap-1', alignCls, className)}>
-          <p className="max-w-full text-[clamp(1.5rem,7vw,3.5rem)] font-semibold leading-none break-words text-foreground tabular-nums sm:whitespace-nowrap sm:text-[44px] lg:text-[56px]">
+          <p className="max-w-full break-words text-[clamp(1.5rem,7vw,2.75rem)] font-semibold leading-none text-foreground tabular-nums lg:whitespace-nowrap lg:text-[44px] xl:text-[56px]">
             {formatMoneyRu(cashPrice)}&nbsp;{CURRENCY_SYMBOL}
           </p>
         </div>
@@ -68,11 +68,11 @@ export function DualPrice({
     }
     return (
       <div className={cn('flex min-w-0 max-w-full flex-col gap-1', alignCls, className)}>
-        <p className="max-w-full text-[clamp(1.5rem,7vw,3.5rem)] font-semibold leading-none break-words text-foreground tabular-nums sm:whitespace-nowrap sm:text-[44px] lg:text-[56px]">
+        <p className="max-w-full break-words text-[clamp(1.5rem,7vw,2.75rem)] font-semibold leading-none text-foreground tabular-nums lg:whitespace-nowrap lg:text-[44px] xl:text-[56px]">
           {formatMoneyRu(nonCashPrice)}&nbsp;{CURRENCY_SYMBOL}
         </p>
         <p className="text-sm text-foreground-muted">Цена со скидкой</p>
-        <p className="max-w-full text-base font-medium break-words text-foreground-muted tabular-nums sm:whitespace-nowrap sm:text-xl">
+        <p className="max-w-full break-words text-base font-medium text-foreground-muted tabular-nums lg:whitespace-nowrap lg:text-xl">
           {formatMoneyRu(cashPrice)}&nbsp;{CURRENCY_SYMBOL}
         </p>
       </div>

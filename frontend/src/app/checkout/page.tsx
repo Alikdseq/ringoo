@@ -21,6 +21,7 @@ import {
 } from '@/lib/orders/checkout-idempotency';
 import { resolveCashCheckoutSuccessPath } from '@/lib/orders/checkout-success-path';
 import { getProductStock, getStores } from '@/lib/api/services/stores.service';
+import { getDisabledStoreIdsForCart } from '@/lib/checkout/pickupEligibility';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -357,7 +358,6 @@ export default function CheckoutPage() {
   });
   const storesWithoutFullCartStock = useMemo(() => {
     if (!stores.length || !items.length) return [] as string[];
-    if (stockQueries.some(q => q.isLoading || q.isError)) return [] as string[];
     const qtyByProduct = new Map<string, number>();
     for (const item of items) {
       qtyByProduct.set(
@@ -375,44 +375,28 @@ export default function CheckoutPage() {
         stockQueries[idx]?.data ?? { results: [], internalWarehouseAvailable: 0 }
       );
     });
-    const disabled: string[] = [];
-    for (const store of stores) {
-      let ok = true;
-      for (const [productId, need] of qtyByProduct) {
-        const stock = stockByProduct.get(productId);
-        const rows = stock?.results ?? [];
-        const local = rows
-          .filter(r => r.store === store.id)
-          .reduce((sum, r) => sum + (r.available_quantity ?? 0), 0);
-        // Stage 5: Ватутина может добирать остаток с внутреннего склада.
-        const withTransfer =
-          store.slug === 'vatutina-33'
-            ? local + (stock?.internalWarehouseAvailable ?? 0)
-            : local;
-        if (withTransfer < need) {
-          ok = false;
-          break;
-        }
-      }
-      if (!ok) disabled.push(store.id);
-    }
-    return disabled;
-  }, [stores, items, stockQueries, cartProductIds]);
+    return getDisabledStoreIdsForCart({
+      stores,
+      qtyByProduct,
+      stockByProduct,
+      deliveryType: delivery.deliveryType,
+      stockPendingOrError: stockQueries.some(q => q.isLoading || q.isError),
+    });
+  }, [stores, items, stockQueries, cartProductIds, delivery.deliveryType]);
 
-  const vatutinaNeedsTransfer = useMemo(() => {
-    const vatutina = stores.find(s => s.slug === 'vatutina-33');
-    if (!vatutina || delivery.storeId !== vatutina.id) return false;
+  const selectedPickupNeedsTransfer = useMemo(() => {
+    if (delivery.deliveryType !== 'pickup' || !delivery.storeId) return false;
     if (stockQueries.some(q => q.isLoading || q.isError)) return false;
     for (const item of items) {
       const stock = stockQueries[cartProductIds.indexOf(item.product.id)]?.data;
       const local =
         stock?.results
-          ?.filter(r => r.store === vatutina.id)
+          ?.filter(r => r.store === delivery.storeId)
           .reduce((sum, r) => sum + (r.available_quantity ?? 0), 0) ?? 0;
       if (local < item.quantity) return true;
     }
     return false;
-  }, [stores, delivery.storeId, items, stockQueries, cartProductIds]);
+  }, [delivery.deliveryType, delivery.storeId, items, stockQueries, cartProductIds]);
 
   useEffect(() => {
     if (delivery.storeId && storesWithoutFullCartStock.includes(delivery.storeId)) {
@@ -860,15 +844,16 @@ export default function CheckoutPage() {
                 error={deliveryErrors.storeId}
                 listTitle={
                   delivery.deliveryType === 'pickup'
-                    ? 'Магазин самовывоза (только с наличием всех товаров)'
+                    ? 'Магазин самовывоза (точка получения заказа)'
                     : 'Магазин комплектации доставки (только с наличием всех товаров)'
                 }
                 disabledStoreIds={storesWithoutFullCartStock}
               />
 
-              {delivery.deliveryType === 'pickup' && vatutinaNeedsTransfer && (
+              {delivery.deliveryType === 'pickup' && selectedPickupNeedsTransfer && (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-100">
-                  Доступен для заказа. Потребуется доставка в магазин Ватутина.
+                  Доступен для заказа. Часть товаров будет доставлена в выбранный магазин силами
+                  компании; заказ станет готовым после фактического поступления.
                 </p>
               )}
 
