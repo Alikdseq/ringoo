@@ -8,7 +8,7 @@ import { getManagerBySlug, getManagerReviews } from '@/lib/api/services/stores.s
 import { Card } from '@/components/ui/Card';
 import { Loading } from '@/components/ui/Loading';
 import { Button } from '@/components/ui/Button';
-import { getMediaUrl } from '@/lib/image-url';
+import { resolvePublicMediaSrc } from '@/lib/image-url';
 import { getFriendlyErrorMessage } from '@/lib/errors';
 import { formatRuDateLong } from '@/lib/format-date';
 import { stripDescriptionHtml } from '@/lib/format-description';
@@ -120,7 +120,7 @@ export function StaffDetailContent({ slug }: Props) {
   const photoSlides: { src: string; alt: string }[] = [];
   const pushSlide = (src: string | null | undefined, alt: string) => {
     if (!src?.trim()) return;
-    const resolved = src.startsWith('/') ? src : (getMediaUrl(src) ?? src);
+    const resolved = resolvePublicMediaSrc(src) || src;
     if (seen.has(resolved)) return;
     seen.add(resolved);
     photoSlides.push({ src: resolved, alt });

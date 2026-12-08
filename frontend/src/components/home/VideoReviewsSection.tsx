@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/Card';
 import { cn } from '@/lib/theme/utils';
 import { HOME_SECTION_CLASS, HOME_SECTION_INNER_CLASS } from '@/lib/theme/spacing';
 import { getVideoReviews } from '@/lib/api/services/videoReviews.service';
+import { resolvePublicMediaSrc } from '@/lib/image-url';
 
 type VideoReviewItem = {
   id: string;
@@ -19,11 +20,7 @@ type VideoReviewItem = {
 };
 
 function encodePublicAssetUrl(src: string): string {
-  if (!src.startsWith('/')) return src;
-  return src
-    .split('/')
-    .map((segment, index) => (index === 0 ? segment : encodeURIComponent(segment)))
-    .join('/');
+  return resolvePublicMediaSrc(src) || src;
 }
 
 interface VideoCardProps {

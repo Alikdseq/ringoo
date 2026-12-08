@@ -10,7 +10,7 @@ import type { StorePage } from '@/lib/api/services/stores.service';
 import { getStoreBySlug, getStoreProducts } from '@/lib/api/services/stores.service';
 import { stripDescriptionHtml } from '@/lib/format-description';
 import { staffProfilePath } from '@/lib/staff-path';
-import { getMediaUrl } from '@/lib/image-url';
+import { resolvePublicMediaSrc, shouldUnoptimizeImage } from '@/lib/image-url';
 import { ProductCard } from '@/components/features/products/ProductCard';
 import { Button } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
@@ -160,12 +160,12 @@ export function StoreDetailContent({ slug, initialStore }: Props) {
                 <div className="relative size-14 shrink-0 overflow-hidden rounded-full bg-zinc-100">
                   {m.photo ? (
                     <Image
-                      src={getMediaUrl(m.photo) || m.photo}
+                      src={resolvePublicMediaSrc(m.photo) || m.photo}
                       alt={m.name}
                       fill
                       className="object-cover"
                       sizes="56px"
-                      unoptimized
+                      unoptimized={shouldUnoptimizeImage(resolvePublicMediaSrc(m.photo) || m.photo)}
                     />
                   ) : (
                     <span className="flex size-full items-center justify-center text-lg font-semibold">

@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Navigation, Pagination } from 'swiper/modules';
 import { cn } from '@/lib/theme/utils';
+import { resolvePublicMediaSrc, shouldUnoptimizeImage } from '@/lib/image-url';
 
 import 'swiper/css';
 import 'swiper/css/navigation';
@@ -25,18 +26,6 @@ interface Props {
 const FRAME_CLASS =
   'relative mx-auto aspect-[4/5] w-full max-w-[280px] overflow-hidden rounded-2xl bg-zinc-100 shadow-md ring-1 ring-black/5 sm:mx-0 sm:max-w-[320px]';
 
-function encodePublicAssetUrl(src: string): string {
-  if (!src.startsWith('/')) return src;
-  try {
-    return src
-      .split('/')
-      .map((segment, index) => (index === 0 ? segment : encodeURIComponent(segment)))
-      .join('/');
-  } catch {
-    return src;
-  }
-}
-
 function StaffPhotoImage({
   slide,
   priority,
@@ -46,7 +35,7 @@ function StaffPhotoImage({
   priority?: boolean;
   className?: string;
 }) {
-  const src = encodePublicAssetUrl(slide.src);
+  const src = resolvePublicMediaSrc(slide.src) || slide.src;
   return (
     <Image
       src={src}
@@ -55,7 +44,7 @@ function StaffPhotoImage({
       className={cn('object-cover', className)}
       sizes="(max-width: 640px) 280px, 320px"
       priority={priority}
-      unoptimized
+      unoptimized={shouldUnoptimizeImage(src)}
     />
   );
 }

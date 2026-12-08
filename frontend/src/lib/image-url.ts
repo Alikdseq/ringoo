@@ -77,6 +77,43 @@ export function normalizeMediaUrl(url: string): string {
   return url;
 }
 
+/**
+ * Кодирует сегменты пути /media/... ровно один раз.
+ * Django FileField.url уже отдаёт percent-encoding — повторный encodeURIComponent
+ * даёт %25D0… и 404 на публичных страницах.
+ */
+export function encodeMediaPathSegments(src: string): string {
+  if (!src) return src;
+  const hashIndex = src.indexOf('#');
+  const queryIndex = src.indexOf('?');
+  let path = src;
+  let suffix = '';
+  if (hashIndex >= 0) {
+    suffix = src.slice(hashIndex);
+    path = src.slice(0, hashIndex);
+  } else if (queryIndex >= 0) {
+    suffix = src.slice(queryIndex);
+    path = src.slice(0, queryIndex);
+  }
+
+  if (!path.startsWith('/')) {
+    return src;
+  }
+
+  const encoded = path
+    .split('/')
+    .map((segment, index) => {
+      if (index === 0 || segment === '') return segment;
+      try {
+        return encodeURIComponent(decodeURIComponent(segment));
+      } catch {
+        return encodeURIComponent(segment);
+      }
+    })
+    .join('/');
+  return `${encoded}${suffix}`;
+}
+
 export function getMediaUrl(path: string | undefined): string {
   if (!path) return '';
   let trimmed = path.trim();
@@ -130,8 +167,28 @@ export function getMediaUrl(path: string | undefined): string {
   return normalizeMediaUrl(url);
 }
 
+/** Публичный src для <Image>: нормализация + однократное кодирование пути. */
+export function resolvePublicMediaSrc(path: string | null | undefined): string {
+  if (!path?.trim()) return '';
+  const normalized = getMediaUrl(path.trim()) || path.trim();
+  if (normalized.startsWith('/')) {
+    return encodeMediaPathSegments(normalized);
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.pathname.startsWith('/media/')) {
+      parsed.pathname = encodeMediaPathSegments(parsed.pathname);
+      return parsed.toString();
+    }
+  } catch {
+    /* keep as-is */
+  }
+  return normalized;
+}
+
 export function shouldUnoptimizeImage(src: string): boolean {
   if (src.startsWith('/media/')) return true;
+  if (src.includes('/media/')) return true;
   if (preferRelativeMedia()) return true;
   if (process.env.NODE_ENV === 'production') return false;
   const normalized = normalizeMediaUrl(src);

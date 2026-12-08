@@ -67,10 +67,14 @@ export function buildManagerFormData(
   return fd;
 }
 
+/** Multipart с фото: глобальный apiClient timeout 10s слишком мал на медленной сети. */
+const MANAGER_UPLOAD_TIMEOUT_MS = 120_000;
+
 export async function createAdminManager(formData: FormData): Promise<AdminManagerListItem> {
   const { data } = await apiClient.post<AdminManagerListItem>('/admin/managers/create/', formData, {
     // false: axios ставит multipart boundary сам (как adminStores / pageGallery).
     headers: { 'Content-Type': false as unknown as string },
+    timeout: MANAGER_UPLOAD_TIMEOUT_MS,
   });
   return data;
 }
@@ -81,6 +85,7 @@ export async function updateAdminManager(
 ): Promise<AdminManagerListItem> {
   const { data } = await apiClient.patch<AdminManagerListItem>(`/admin/managers/${id}/`, formData, {
     headers: { 'Content-Type': false as unknown as string },
+    timeout: MANAGER_UPLOAD_TIMEOUT_MS,
   });
   return data;
 }

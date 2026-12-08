@@ -14,7 +14,7 @@ import {
   type AdminManagerListItem,
 } from '@/lib/api/services/adminManagers.service';
 import { getAdminStores } from '@/lib/api/services/adminStores.service';
-import { getMediaUrl } from '@/lib/image-url';
+import { resolvePublicMediaSrc, shouldUnoptimizeImage } from '@/lib/image-url';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -184,9 +184,14 @@ export default function AdminManagersPage() {
       setStatusMessage({ type: 'ok', text: 'Изменения сохранены. ФИО и данные обновлены.' });
     },
     onError: (error) => {
+      const raw = getFriendlyErrorMessage(error);
+      const isTimeout =
+        (error as { code?: string })?.code === 'ECONNABORTED' || /timeout/i.test(raw);
       setStatusMessage({
         type: 'err',
-        text: `Не удалось сохранить изменения. ${getFriendlyErrorMessage(error)}`,
+        text: isTimeout
+          ? 'Не удалось сохранить: истекло время ожидания при загрузке фото. Проверьте сеть и повторите (лимит увеличен до 2 мин).'
+          : `Не удалось сохранить изменения. ${raw}`,
       });
     },
   });
@@ -332,7 +337,7 @@ export default function AdminManagersPage() {
                 const preview = slot.file
                   ? URL.createObjectURL(slot.file)
                   : slot.existing
-                    ? getMediaUrl(slot.existing)
+                    ? resolvePublicMediaSrc(slot.existing)
                     : null;
                 if (!preview) return null;
                 return (
@@ -408,7 +413,7 @@ export default function AdminManagersPage() {
         ) : (
           <ul className="divide-y divide-zinc-100">
             {managers.map(m => {
-              const photoUrl = m.photo ? getMediaUrl(m.photo) : null;
+              const photoUrl = m.photo ? resolvePublicMediaSrc(m.photo) : null;
               return (
                 <li key={m.id} className="flex flex-wrap items-center gap-4 py-4">
                   <div className="relative size-12 overflow-hidden rounded-full bg-zinc-100">
@@ -419,7 +424,7 @@ export default function AdminManagersPage() {
                         fill
                         className="object-cover"
                         sizes="48px"
-                        unoptimized
+                        unoptimized={shouldUnoptimizeImage(photoUrl)}
                       />
                     ) : (
                       <span className="flex size-full items-center justify-center text-sm font-semibold">

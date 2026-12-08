@@ -15,7 +15,7 @@ import {
   registerManagerStaticPhotos,
   type ManagerManifestPhotos,
 } from '@/lib/staff/manager-photo';
-import { getMediaUrl } from '@/lib/image-url';
+import { resolvePublicMediaSrc, shouldUnoptimizeImage } from '@/lib/image-url';
 import { getRatingsSummary } from '@/lib/api/services/orders.service';
 import type { Store } from '@/types';
 import { isPublicStoreMapCandidate } from '@/lib/stores/publicStoreMap';
@@ -182,12 +182,12 @@ function ManagerCard({ manager }: { manager: Manager }) {
         <div className="relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-full bg-[radial-gradient(circle_at_30%_20%,rgba(34,197,94,0.35),transparent_55%),linear-gradient(180deg,#ffffff,#f6fff8)] ring-1 ring-black/5">
           {photoUrl ? (
             <Image
-              src={photoUrl.startsWith('/') ? photoUrl : getMediaUrl(photoUrl)}
+              src={resolvePublicMediaSrc(photoUrl) || photoUrl}
               alt={displayName}
               fill
               className="object-cover"
               sizes="72px"
-              unoptimized={photoUrl.startsWith('/')}
+              unoptimized={shouldUnoptimizeImage(resolvePublicMediaSrc(photoUrl) || photoUrl)}
             />
           ) : (
             <span className="flex size-full items-center justify-center text-lg font-bold text-foreground">

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { getMediaUrl } from './image-url';
+import { encodeMediaPathSegments, getMediaUrl, resolvePublicMediaSrc } from './image-url';
 
 describe('getMediaUrl', () => {
   const keys = [
@@ -61,5 +61,27 @@ describe('getMediaUrl', () => {
     process.env.NEXT_PUBLIC_SITE_URL = 'http://localhost:3000';
     process.env.NEXT_PUBLIC_API_URL = 'http://localhost:8000';
     expect(getMediaUrl('/media/x.png')).toBe('/media/x.png');
+  });
+});
+
+describe('encodeMediaPathSegments', () => {
+  it('encodes raw cyrillic filename once', () => {
+    expect(encodeMediaPathSegments('/media/managers/2026/12/Багаев_Артур.jpeg')).toBe(
+      '/media/managers/2026/12/%D0%91%D0%B0%D0%B3%D0%B0%D0%B5%D0%B2_%D0%90%D1%80%D1%82%D1%83%D1%80.jpeg'
+    );
+  });
+
+  it('does not double-encode already encoded segments', () => {
+    const once =
+      '/media/managers/2026/12/%D0%91%D0%B0%D0%B3%D0%B0%D0%B5%D0%B2_%D0%90%D1%80%D1%82%D1%83%D1%80.jpeg';
+    expect(encodeMediaPathSegments(once)).toBe(once);
+    expect(encodeMediaPathSegments(once)).not.toContain('%25');
+  });
+});
+
+describe('resolvePublicMediaSrc', () => {
+  it('returns empty for blank', () => {
+    expect(resolvePublicMediaSrc(null)).toBe('');
+    expect(resolvePublicMediaSrc('')).toBe('');
   });
 });

@@ -18,7 +18,14 @@ def store_image_upload_to(instance, filename):
 
 
 def manager_photo_upload_to(instance, filename):
-    return f"managers/{timezone.now():%Y/%m}/{filename}"
+    """ASCII-only filename: кириллица в имени давала %D0… и double-encode 404 на сайте."""
+    import os
+
+    _root, ext = os.path.splitext(filename or "")
+    ext = (ext or ".jpg").lower()
+    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+        ext = ".jpg"
+    return f"managers/{timezone.now():%Y/%m}/{uuid.uuid4().hex}{ext}"
 
 
 class Store(models.Model):
