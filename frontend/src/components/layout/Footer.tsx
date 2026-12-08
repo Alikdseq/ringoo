@@ -17,7 +17,6 @@ const FOOTER_INFO = [
   { label: 'О нас', href: '/about' },
   { label: 'Доставка и оплата', href: '/#delivery-payment' },
   { label: 'Проверить заказ', href: '/order-status' },
-  { label: 'Гарантийные обязательства и возврат', href: '/#delivery-payment' },
   { label: 'Адрес и контакты', href: '/#delivery-payment' },
 ];
 

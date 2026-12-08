@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Trash2 } from 'lucide-react';
+import { Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
   buildManagerFormData,
   createAdminManager,
@@ -32,16 +32,25 @@ const emptyForm: AdminManagerForm = {
   photo_2_alt: '',
 };
 
+const MAX_MANAGER_PHOTOS = 2;
+
 export default function AdminManagersPage() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<AdminManagerForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingPhotos, setEditingPhotos] = useState<{
+    photo: string | null;
+    photo_2: string | null;
+  }>({ photo: null, photo_2: null });
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photo2File, setPhoto2File] = useState<File | null>(null);
+  const [clearPhoto, setClearPhoto] = useState(false);
+  const [clearPhoto2, setClearPhoto2] = useState(false);
   const [search, setSearch] = useState('');
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const invalidatePublicManagers = () => {
     void queryClient.invalidateQueries({ queryKey: ['managers'] });
@@ -62,8 +71,52 @@ export default function AdminManagersPage() {
       photo_alt: m.photo_alt || '',
       photo_2_alt: m.photo_2_alt || '',
     });
+    setEditingPhotos({ photo: m.photo, photo_2: m.photo_2 });
     setPhotoFile(null);
     setPhoto2File(null);
+    setClearPhoto(false);
+    setClearPhoto2(false);
+  };
+
+  const occupiedSlots = useMemo(() => {
+    const slot1 =
+      Boolean(photoFile) || (Boolean(editingPhotos.photo) && !clearPhoto);
+    const slot2 =
+      Boolean(photo2File) || (Boolean(editingPhotos.photo_2) && !clearPhoto2);
+    return (slot1 ? 1 : 0) + (slot2 ? 1 : 0);
+  }, [photoFile, photo2File, editingPhotos, clearPhoto, clearPhoto2]);
+
+  const canAddMorePhotos = occupiedSlots < MAX_MANAGER_PHOTOS;
+
+  const assignSelectedFiles = (files: FileList | null) => {
+    if (!files?.length) return;
+    const images = Array.from(files).filter(f => f.type.startsWith('image/'));
+    if (!images.length) {
+      setStatusMessage({ type: 'err', text: 'Выберите файлы изображений.' });
+      return;
+    }
+    const nextPhoto = photoFile;
+    const nextPhoto2 = photo2File;
+    const has1 = Boolean(nextPhoto) || (Boolean(editingPhotos.photo) && !clearPhoto);
+    const has2 = Boolean(nextPhoto2) || (Boolean(editingPhotos.photo_2) && !clearPhoto2);
+    let i = 0;
+    if (!has1 && images[i]) {
+      setPhotoFile(images[i]!);
+      setClearPhoto(false);
+      i += 1;
+    }
+    if (!has2 && images[i]) {
+      setPhoto2File(images[i]!);
+      setClearPhoto2(false);
+      i += 1;
+    }
+    if (i < images.length) {
+      setStatusMessage({
+        type: 'err',
+        text: 'Можно загрузить не больше двух фотографий.',
+      });
+    }
+    if (photoInputRef.current) photoInputRef.current.value = '';
   };
 
   const { data: storesData } = useQuery({
@@ -82,13 +135,23 @@ export default function AdminManagersPage() {
   const resetForm = () => {
     setForm(emptyForm);
     setEditingId(null);
+    setEditingPhotos({ photo: null, photo_2: null });
     setPhotoFile(null);
     setPhoto2File(null);
+    setClearPhoto(false);
+    setClearPhoto2(false);
   };
 
   const createMutation = useMutation({
     mutationFn: () =>
-      createAdminManager(buildManagerFormData(form, { photo: photoFile, photo_2: photo2File })),
+      createAdminManager(
+        buildManagerFormData(form, {
+          photo: photoFile,
+          photo_2: photo2File,
+          clear_photo: clearPhoto,
+          clear_photo_2: clearPhoto2,
+        })
+      ),
     onSuccess: saved => {
       void refetch();
       invalidatePublicManagers();
@@ -105,7 +168,15 @@ export default function AdminManagersPage() {
 
   const updateMutation = useMutation({
     mutationFn: (id: string) =>
-      updateAdminManager(id, buildManagerFormData(form, { photo: photoFile, photo_2: photo2File })),
+      updateAdminManager(
+        id,
+        buildManagerFormData(form, {
+          photo: photoFile,
+          photo_2: photo2File,
+          clear_photo: clearPhoto,
+          clear_photo_2: clearPhoto2,
+        })
+      ),
     onSuccess: saved => {
       void refetch();
       invalidatePublicManagers();
@@ -232,21 +303,78 @@ export default function AdminManagersPage() {
               onChange={e => setForm(f => ({ ...f, bio: e.target.value }))}
             />
           </div>
-          <div>
-            <label className="mb-1 block text-sm text-zinc-600">Фото 1</label>
+          <div className="sm:col-span-2">
+            <label className="mb-2 block text-sm font-medium text-zinc-700">Фотографии</label>
+            <p className="mb-3 text-xs text-zinc-500">
+              До двух фотографий на менеджера. Можно выбрать один или сразу два файла.
+            </p>
+            <div className="mb-3 flex flex-wrap gap-3">
+              {[
+                {
+                  key: '1' as const,
+                  file: photoFile,
+                  existing: clearPhoto ? null : editingPhotos.photo,
+                  onClear: () => {
+                    setPhotoFile(null);
+                    if (editingPhotos.photo) setClearPhoto(true);
+                  },
+                },
+                {
+                  key: '2' as const,
+                  file: photo2File,
+                  existing: clearPhoto2 ? null : editingPhotos.photo_2,
+                  onClear: () => {
+                    setPhoto2File(null);
+                    if (editingPhotos.photo_2) setClearPhoto2(true);
+                  },
+                },
+              ].map(slot => {
+                const preview = slot.file
+                  ? URL.createObjectURL(slot.file)
+                  : slot.existing
+                    ? getMediaUrl(slot.existing)
+                    : null;
+                if (!preview) return null;
+                return (
+                  <div
+                    key={slot.key}
+                    className="relative size-24 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={preview} alt="" className="size-full object-cover" />
+                    <button
+                      type="button"
+                      className="absolute right-1 top-1 rounded-full bg-white/90 p-1 text-red-600 shadow"
+                      onClick={slot.onClear}
+                      aria-label={`Удалить фото ${slot.key}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
             <input
+              ref={photoInputRef}
               type="file"
               accept="image/*"
-              onChange={e => setPhotoFile(e.target.files?.[0] ?? null)}
+              multiple
+              className="hidden"
+              onChange={e => assignSelectedFiles(e.target.files)}
             />
-          </div>
-          <div>
-            <label className="mb-1 block text-sm text-zinc-600">Фото 2</label>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={e => setPhoto2File(e.target.files?.[0] ?? null)}
-            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canAddMorePhotos}
+              onClick={() => photoInputRef.current?.click()}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Добавить фото
+            </Button>
+            {!canAddMorePhotos && (
+              <p className="mt-2 text-xs text-zinc-500">Загружены обе фотографии.</p>
+            )}
           </div>
           <div className="flex flex-wrap gap-2 sm:col-span-2">
             <Button type="submit" disabled={isSaving}>

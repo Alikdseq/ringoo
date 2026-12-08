@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import {
@@ -44,12 +45,28 @@ export default function AdminCrmPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-2xl font-semibold text-zinc-900">Заявки «Не нашли товар»</h1>
+        <h1 className="text-2xl font-semibold text-zinc-900">Заявки</h1>
         <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
           <RefreshCw className="mr-2 h-4 w-4" />
           Обновить
         </Button>
       </div>
+
+      <Card className="border-emerald-200 bg-emerald-50/40 p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-900">Заявки на работу</h2>
+            <p className="mt-1 text-sm text-zinc-600">
+              Анкеты кандидатов с страницы «О нас» — отдельно от клиентских заявок.
+            </p>
+          </div>
+          <Button asChild>
+            <Link href="/admin/crm/jobs">Открыть список</Link>
+          </Button>
+        </div>
+      </Card>
+
+      <h2 className="text-lg font-semibold text-zinc-900">Заявки «Не нашли товар»</h2>
 
       <Card className="p-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

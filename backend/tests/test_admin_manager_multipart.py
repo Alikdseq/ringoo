@@ -116,3 +116,171 @@ class ManagerMultipartUpdateTests(TestCase):
         created = Manager.objects.get(pk=resp.data["id"])
         self.assertEqual(created.name, "Сидоров Сидор")
         self.assertTrue(created.slug)
+
+    def _jpeg(self, name: str, color=(10, 20, 30)):
+        from io import BytesIO
+
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", (8, 8), color=color).save(buf, format="JPEG")
+        return SimpleUploadedFile(name, buf.getvalue(), content_type="image/jpeg")
+
+    def test_clear_photo_slot(self):
+        url = f"/api/v1/admin/managers/{self.manager.pk}/"
+        uploaded = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "photo": self._jpeg("face.jpg"),
+            },
+            format="multipart",
+        )
+        self.assertEqual(uploaded.status_code, 200, getattr(uploaded, "data", uploaded.content))
+        self.manager.refresh_from_db()
+        self.assertTrue(bool(self.manager.photo))
+
+        cleared = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "clear_photo": "true",
+            },
+            format="multipart",
+        )
+        self.assertEqual(cleared.status_code, 200, getattr(cleared, "data", cleared.content))
+        self.manager.refresh_from_db()
+        self.assertFalse(bool(self.manager.photo))
+
+    def test_two_photos_independent_clear_and_replace(self):
+        url = f"/api/v1/admin/managers/{self.manager.pk}/"
+        both = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "photo": self._jpeg("one.jpg", (1, 2, 3)),
+                "photo_2": self._jpeg("two.jpg", (4, 5, 6)),
+            },
+            format="multipart",
+        )
+        self.assertEqual(both.status_code, 200, getattr(both, "data", both.content))
+        self.manager.refresh_from_db()
+        self.assertTrue(bool(self.manager.photo))
+        self.assertTrue(bool(self.manager.photo_2))
+        photo2_name = self.manager.photo_2.name
+
+        # Удалить только первую — вторая сохраняется.
+        clear1 = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "clear_photo": "true",
+            },
+            format="multipart",
+        )
+        self.assertEqual(clear1.status_code, 200, getattr(clear1, "data", clear1.content))
+        self.manager.refresh_from_db()
+        self.assertFalse(bool(self.manager.photo))
+        self.assertTrue(bool(self.manager.photo_2))
+        self.assertEqual(self.manager.photo_2.name, photo2_name)
+
+        # Вернуть первую и заменить её, не трогая вторую.
+        replace1 = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "photo": self._jpeg("one-new.jpg", (7, 8, 9)),
+            },
+            format="multipart",
+        )
+        self.assertEqual(replace1.status_code, 200, getattr(replace1, "data", replace1.content))
+        self.manager.refresh_from_db()
+        self.assertTrue(bool(self.manager.photo))
+        self.assertEqual(self.manager.photo_2.name, photo2_name)
+
+        # clear_photo вместе с новым файлом не должен стереть только что загруженное.
+        replace_and_clear_flag = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "photo": self._jpeg("one-keep.jpg", (11, 12, 13)),
+                "clear_photo": "true",
+            },
+            format="multipart",
+        )
+        self.assertEqual(
+            replace_and_clear_flag.status_code,
+            200,
+            getattr(replace_and_clear_flag, "data", replace_and_clear_flag.content),
+        )
+        self.manager.refresh_from_db()
+        self.assertTrue(bool(self.manager.photo))
+        self.assertEqual(self.manager.photo_2.name, photo2_name)
+
+        # Удалить только вторую — первая сохраняется.
+        photo1_name = self.manager.photo.name
+        clear2 = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "clear_photo_2": "true",
+            },
+            format="multipart",
+        )
+        self.assertEqual(clear2.status_code, 200, getattr(clear2, "data", clear2.content))
+        self.manager.refresh_from_db()
+        self.assertTrue(bool(self.manager.photo))
+        self.assertEqual(self.manager.photo.name, photo1_name)
+        self.assertFalse(bool(self.manager.photo_2))
+
+    def test_clear_does_not_delete_shared_storage_file(self):
+        """Если тот же storage path использует другой менеджер — файл не удаляем."""
+        from django.core.files.storage import default_storage
+
+        url = f"/api/v1/admin/managers/{self.manager.pk}/"
+        uploaded = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "photo": self._jpeg("shared.jpg", (20, 30, 40)),
+            },
+            format="multipart",
+        )
+        self.assertEqual(uploaded.status_code, 200, getattr(uploaded, "data", uploaded.content))
+        self.manager.refresh_from_db()
+        shared_name = self.manager.photo.name
+        self.assertTrue(default_storage.exists(shared_name))
+
+        other = Manager.objects.create(
+            name="Другой Менеджер",
+            slug="other-mgr",
+            job_title="Консультант",
+            store=self.store,
+            is_active=True,
+        )
+        other.photo.name = shared_name
+        other.save(update_fields=["photo"])
+
+        cleared = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "clear_photo": "true",
+            },
+            format="multipart",
+        )
+        self.assertEqual(cleared.status_code, 200, getattr(cleared, "data", cleared.content))
+        self.manager.refresh_from_db()
+        self.assertFalse(bool(self.manager.photo))
+        self.assertTrue(default_storage.exists(shared_name))
+        other.refresh_from_db()
+        self.assertEqual(other.photo.name, shared_name)

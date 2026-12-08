@@ -30,12 +30,6 @@ const ACCORDION_ITEMS = [
     content:
       'Наличными в магазине, банковской картой или по QR. Покупка в рассрочку/кредит оформляется через банк-партнёр. Расчёт платежа предварительный.',
   },
-  {
-    id: 'warranty',
-    title: 'ГАРАНТИЯ',
-    content:
-      'Официальная гарантия на всю технику. Условия возврата и обмена — в соответствии с законом о защите прав потребителей.',
-  },
 ];
 
 export function DeliveryPaymentSection() {
@@ -48,7 +42,7 @@ export function DeliveryPaymentSection() {
     >
       <div className="mx-auto grid max-w-6xl gap-8 lg:grid-cols-[1fr_1.2fr]">
         <div>
-          <h2 className={TYPOGRAPHY.h2 + ' mb-3 text-foreground'}>Доставка, оплата, гарантия</h2>
+          <h2 className={TYPOGRAPHY.h2 + ' mb-3 text-foreground'}>Доставка и оплата</h2>
 
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-800">
             <Truck className="h-4 w-4" aria-hidden />

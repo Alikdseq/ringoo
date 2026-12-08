@@ -14,9 +14,13 @@ import { Ringik, useRingikIntersectionTrigger } from '@/components/ringik/Ringik
 import { useHomePageCopy } from '@/lib/locales/useHomePageCopy';
 
 const PARTNERS = [
-  { id: 'partner-1', label: 'Тинькофф' },
-  { id: 'partner-2', label: 'Альфа' },
-  { id: 'partner-3', label: 'Сбер' },
+  { id: 'otp', label: 'ОТП Банк' },
+  { id: 'renaissance', label: 'Ренессанс Кредит' },
+  { id: 'sovcombank', label: 'Совкомбанк' },
+  { id: 'tbank', label: 'Т-Банк' },
+  { id: 'sber', label: 'Сбербанк' },
+  { id: 'mts', label: 'МТС Банк' },
+  { id: 'alfa', label: 'Альфа-Банк' },
 ];
 
 const TERMS = [3, 6, 12, 24] as const;

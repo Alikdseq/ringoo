@@ -810,9 +810,9 @@ export function AboutContent() {
                 </p>
               </div>
               <Button asChild className="w-full sm:w-auto">
-                <a href="mailto:hr@ringoo.ru?subject=Резюме%20в%20Ringoo">
-                  Отправить резюме <ExternalLink className="ml-2 h-4 w-4" />
-                </a>
+                <Link href="/careers/apply">
+                  Отправить резюме
+                </Link>
               </Button>
             </div>
           </Card>

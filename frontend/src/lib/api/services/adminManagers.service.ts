@@ -44,7 +44,12 @@ export async function getAdminManagers(params?: {
 
 export function buildManagerFormData(
   payload: AdminManagerForm,
-  files?: { photo?: File | null; photo_2?: File | null }
+  files?: {
+    photo?: File | null;
+    photo_2?: File | null;
+    clear_photo?: boolean;
+    clear_photo_2?: boolean;
+  }
 ): FormData {
   const fd = new FormData();
   fd.append('name', payload.name);
@@ -57,6 +62,8 @@ export function buildManagerFormData(
   if (payload.photo_2_alt != null) fd.append('photo_2_alt', payload.photo_2_alt);
   if (files?.photo) fd.append('photo', files.photo);
   if (files?.photo_2) fd.append('photo_2', files.photo_2);
+  if (files?.clear_photo) fd.append('clear_photo', 'true');
+  if (files?.clear_photo_2) fd.append('clear_photo_2', 'true');
   return fd;
 }
 

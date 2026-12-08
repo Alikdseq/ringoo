@@ -286,6 +286,26 @@ urlpatterns = [
     path(
         "crm/requests/<uuid:pk>/patch/", crm.MissingProductRequestAdminUpdateView.as_view(), name="crm-request-update"
     ),
+    path(
+        "crm/job-applications/",
+        crm.JobApplicationAdminListView.as_view(),
+        name="crm-job-application-list",
+    ),
+    path(
+        "crm/job-applications/<uuid:pk>/",
+        crm.JobApplicationAdminDetailView.as_view(),
+        name="crm-job-application-detail",
+    ),
+    path(
+        "crm/job-applications/<uuid:pk>/patch/",
+        crm.JobApplicationAdminUpdateView.as_view(),
+        name="crm-job-application-update",
+    ),
+    path(
+        "crm/job-applications/<uuid:pk>/download/",
+        crm.JobApplicationAdminDownloadView.as_view(),
+        name="crm-job-application-download",
+    ),
     path("reports/revenue/", reports.RevenueReportView.as_view(), name="report-revenue"),
     path("reports/orders/", reports.OrdersReportView.as_view(), name="report-orders"),
     path("reports/top-products/", reports.TopProductsReportView.as_view(), name="report-top-products"),

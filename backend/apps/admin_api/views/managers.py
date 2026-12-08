@@ -14,6 +14,9 @@ from ..permissions import RINGOO_GROUP_STORES, admin_permissions
 
 class ManagerAdminSerializer(serializers.ModelSerializer):
     store_name = serializers.CharField(source="store.name", read_only=True)
+    # Флаги очистки слотов (multipart/form-data: "true"/"1").
+    clear_photo = serializers.BooleanField(required=False, write_only=True, default=False)
+    clear_photo_2 = serializers.BooleanField(required=False, write_only=True, default=False)
 
     class Meta:
         model = Manager
@@ -31,11 +34,15 @@ class ManagerAdminSerializer(serializers.ModelSerializer):
             "store_name",
             "is_active",
             "order",
+            "clear_photo",
+            "clear_photo_2",
         )
         # Порядок на витрине считается по рейтингу отзывов (блок 10); вручную не задаём.
         read_only_fields = ("id", "store_name", "order")
         extra_kwargs = {
             "slug": {"required": False, "allow_blank": True},
+            "photo": {"required": False, "allow_null": True},
+            "photo_2": {"required": False, "allow_null": True},
         }
 
     def validate_store(self, value):
@@ -43,20 +50,94 @@ class ManagerAdminSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Укажите магазин.")
         return value
 
+    def validate_photo(self, value):
+        return self._validate_image(value, "photo")
+
+    def validate_photo_2(self, value):
+        return self._validate_image(value, "photo_2")
+
+    def _validate_image(self, value, field_name: str):
+        if value in (None, ""):
+            return value
+        content_type = getattr(value, "content_type", "") or ""
+        if content_type and not str(content_type).startswith("image/"):
+            raise serializers.ValidationError("Допустимы только изображения.")
+        # Лимит 5 МБ на файл.
+        size = getattr(value, "size", None)
+        if size is not None and int(size) > 5 * 1024 * 1024:
+            raise serializers.ValidationError("Размер файла не должен превышать 5 МБ.")
+        return value
+
     def create(self, validated_data):
+        validated_data.pop("clear_photo", None)
+        validated_data.pop("clear_photo_2", None)
         slug = (validated_data.get("slug") or "").strip()
         if not slug:
             validated_data["slug"] = generate_unique_manager_slug(validated_data["name"])
         return super().create(validated_data)
 
+    @staticmethod
+    def _safe_delete_manager_image(name: str) -> None:
+        """Удалить файл из storage, если он больше никем не используется."""
+        if not name:
+            return
+        from django.db.models import Q
+
+        still_used = Manager.objects.filter(Q(photo=name) | Q(photo_2=name)).exists()
+        if still_used:
+            return
+        try:
+            from django.core.files.storage import default_storage
+
+            if default_storage.exists(name):
+                default_storage.delete(name)
+        except OSError:
+            pass
+
     def update(self, instance, validated_data):
+        clear_photo = bool(validated_data.pop("clear_photo", False))
+        clear_photo_2 = bool(validated_data.pop("clear_photo_2", False))
+        # Важно: ModelSerializer.update pop'ает поля из validated_data —
+        # флаги «был файл» снимаем ДО super().update.
+        replacing_photo = "photo" in validated_data and validated_data.get("photo") is not None
+        replacing_photo_2 = "photo_2" in validated_data and validated_data.get("photo_2") is not None
+        old_photo_name = instance.photo.name if instance.photo else ""
+        old_photo_2_name = instance.photo_2.name if instance.photo_2 else ""
+
         slug = validated_data.get("slug")
         if slug is not None and not str(slug).strip():
             validated_data["slug"] = generate_unique_manager_slug(
                 validated_data.get("name", instance.name),
                 exclude_pk=instance.pk,
             )
-        return super().update(instance, validated_data)
+        instance = super().update(instance, validated_data)
+        changed = False
+        cleared_names: list[str] = []
+        if clear_photo and not replacing_photo:
+            if instance.photo:
+                cleared_names.append(instance.photo.name)
+            instance.photo = None
+            changed = True
+        if clear_photo_2 and not replacing_photo_2:
+            if instance.photo_2:
+                cleared_names.append(instance.photo_2.name)
+            instance.photo_2 = None
+            changed = True
+        if changed:
+            instance.save(update_fields=["photo", "photo_2"])
+            for name in cleared_names:
+                self._safe_delete_manager_image(name)
+
+        # При замене удаляем старый файл, если он больше не привязан.
+        if replacing_photo and old_photo_name and (
+            not instance.photo or instance.photo.name != old_photo_name
+        ):
+            self._safe_delete_manager_image(old_photo_name)
+        if replacing_photo_2 and old_photo_2_name and (
+            not instance.photo_2 or instance.photo_2.name != old_photo_2_name
+        ):
+            self._safe_delete_manager_image(old_photo_2_name)
+        return instance
 
 
 class ManagerAdminListView(ListAPIView):

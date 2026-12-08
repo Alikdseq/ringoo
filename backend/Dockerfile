@@ -53,7 +53,7 @@ ENV PYTHONUNBUFFERED=1 \
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update \
-    && apt-get install -y --no-install-recommends libpq5 libffi8 \
+    && apt-get install -y --no-install-recommends libpq5 libffi8 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv

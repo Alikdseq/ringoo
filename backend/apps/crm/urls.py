@@ -10,4 +10,5 @@ app_name = "crm"
 
 urlpatterns = [
     path("missing-product/", views.MissingProductRequestCreateView.as_view(), name="missing-product-create"),
+    path("job-applications/", views.JobApplicationCreateView.as_view(), name="job-application-create"),
 ]
