@@ -159,7 +159,14 @@ class Manager(models.Model):
         editable=False,
     )
     name = models.CharField(max_length=255, verbose_name="ФИО")
-    slug = models.SlugField(max_length=255, unique=True, verbose_name="Slug")
+    # allow_unicode=True: существующие публичные /staff/<slug>/ сгенерированы через
+    # slugify(..., allow_unicode=True) и содержат кириллицу.
+    slug = models.SlugField(
+        max_length=255,
+        unique=True,
+        allow_unicode=True,
+        verbose_name="Slug",
+    )
     job_title = models.CharField(max_length=255, blank=True, verbose_name="Должность")
     bio = models.TextField(blank=True, verbose_name="О себе")
     photo = models.ImageField(

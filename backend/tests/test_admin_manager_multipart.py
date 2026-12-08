@@ -61,6 +61,28 @@ class ManagerMultipartUpdateTests(TestCase):
         self.assertEqual(self.manager.job_title, "Старший консультант")
         self.assertEqual(self.manager.bio, "обновлено")
 
+    def test_patch_with_cyrillic_slug_and_photo(self):
+        """Production bug: существующие unicode slug ломали PATCH и загрузку фото."""
+        self.manager.slug = "кундухова-елизавета"
+        self.manager.save(update_fields=["slug"])
+        url = f"/api/v1/admin/managers/{self.manager.pk}/"
+        photo = self._jpeg("face-cyr.jpg", (50, 60, 70))
+        resp = self.client.patch(
+            url,
+            {
+                "name": self.manager.name,
+                "store": str(self.store.pk),
+                "slug": "кундухова-елизавета",
+                "is_active": "true",
+                "photo": photo,
+            },
+            format="multipart",
+        )
+        self.assertEqual(resp.status_code, 200, getattr(resp, "data", resp.content))
+        self.manager.refresh_from_db()
+        self.assertEqual(self.manager.slug, "кундухова-елизавета")
+        self.assertTrue(bool(self.manager.photo))
+
     def test_patch_with_photo_file(self):
         from io import BytesIO
 

@@ -14,6 +14,14 @@ from ..permissions import RINGOO_GROUP_STORES, admin_permissions
 
 class ManagerAdminSerializer(serializers.ModelSerializer):
     store_name = serializers.CharField(source="store.name", read_only=True)
+    # Важно: DRF SlugField по умолчанию allow_unicode=False и отклоняет
+    # существующие кириллические slug менеджеров → 400 на любом PATCH (в т.ч. фото).
+    slug = serializers.SlugField(
+        required=False,
+        allow_blank=True,
+        allow_unicode=True,
+        max_length=255,
+    )
     # Флаги очистки слотов (multipart/form-data: "true"/"1").
     clear_photo = serializers.BooleanField(required=False, write_only=True, default=False)
     clear_photo_2 = serializers.BooleanField(required=False, write_only=True, default=False)
@@ -40,7 +48,6 @@ class ManagerAdminSerializer(serializers.ModelSerializer):
         # Порядок на витрине считается по рейтингу отзывов (блок 10); вручную не задаём.
         read_only_fields = ("id", "store_name", "order")
         extra_kwargs = {
-            "slug": {"required": False, "allow_blank": True},
             "photo": {"required": False, "allow_null": True},
             "photo_2": {"required": False, "allow_null": True},
         }
