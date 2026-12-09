@@ -8,6 +8,7 @@ import { usePathname } from 'next/navigation';
 import { useUiMode } from '@/lib/providers/UiModeProvider';
 import { cn } from '@/lib/theme/utils';
 import { RINGIK_ENABLED } from '@/lib/ringik/featureFlags';
+import { RINGOO_PHONE_TEL, RINGOO_WHATSAPP_URL } from '@/lib/contacts';
 import { TOUCH_TARGET_MOBILE_CLASS } from '@/lib/theme/spacing';
 
 const Ringik = dynamic(
@@ -105,7 +106,7 @@ function RingikLauncherInner() {
 
           <div className="mt-3 grid gap-2">
             <a
-              href="https://wa.me/79184157788"
+              href={RINGOO_WHATSAPP_URL}
               target="_blank"
               rel="noopener noreferrer"
               className={cn(
@@ -118,7 +119,7 @@ function RingikLauncherInner() {
               <ExternalLink className="ml-auto h-4 w-4 text-foreground-muted" />
             </a>
             <a
-              href="tel:+79184157788"
+              href={`tel:${RINGOO_PHONE_TEL}`}
               className={cn(
                 'flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-sm font-medium text-foreground hover:bg-zinc-50',
                 TOUCH_TARGET_MOBILE_CLASS

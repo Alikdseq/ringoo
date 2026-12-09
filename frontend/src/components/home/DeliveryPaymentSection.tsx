@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { ChevronDown, MapPin, Phone, Truck } from 'lucide-react';
+import { RINGOO_PHONE_DISPLAY, RINGOO_PHONE_TEL } from '@/lib/contacts';
 import { TYPOGRAPHY } from '@/lib/theme/typography';
 import { cn } from '@/lib/theme/utils';
 
@@ -93,8 +94,8 @@ export function DeliveryPaymentSection() {
             </p>
             <p className="mt-1 flex items-center gap-2">
               <Phone className="h-4 w-4 text-brand" aria-hidden />
-              <a href="tel:+79184157788" className="hover:underline">
-                +7 (918) 415-77-88
+              <a href={`tel:${RINGOO_PHONE_TEL}`} className="hover:underline">
+                {RINGOO_PHONE_DISPLAY}
               </a>
               <span>· г. Владикавказ, ул. Доватора, д. 5 · ул. Кирова, д. 41</span>
             </p>

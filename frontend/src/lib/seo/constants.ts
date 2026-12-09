@@ -1,3 +1,4 @@
+import { RINGOO_PHONE_DISPLAY } from '@/lib/contacts';
 import { getSiteUrl } from '@/lib/site-url';
 
 export const SEO_BRAND = 'Ringoo';
@@ -16,7 +17,7 @@ export const ORGANIZATION_CONTACT = {
   /** Юридическое наименование оператора (ИП). */
   legalName: 'ИП Мисиков Герман Ростиславович',
   url: getSiteUrl(),
-  telephone: '+7 (918) 415-77-88',
+  telephone: RINGOO_PHONE_DISPLAY,
   email: 'misikov.german@mail.ru',
   /** Юридический адрес регистрации */
   address: {

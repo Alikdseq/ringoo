@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { cn } from '@/lib/theme/utils';
+import { RINGOO_WHATSAPP_URL, ringooWhatsAppUrl } from '@/lib/contacts';
 
 type TrackedOrder = Order & { guest_token_required?: boolean };
 
@@ -695,7 +696,9 @@ function OrderStatusInner() {
                     )}
                     <Button asChild variant="ghost">
                       <a
-                        href={`https://wa.me/79184157788?text=${encodeURIComponent(`Здравствуйте! Вопрос по заказу ${order.order_number}`)}`}
+                        href={ringooWhatsAppUrl(
+                          `Здравствуйте! Вопрос по заказу ${order.order_number}`
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
@@ -735,7 +738,7 @@ function OrderStatusInner() {
                   Попробовать снова
                 </Button>
                 <Button asChild variant="outline">
-                  <a href="https://wa.me/79184157788" target="_blank" rel="noopener noreferrer">
+                  <a href={RINGOO_WHATSAPP_URL} target="_blank" rel="noopener noreferrer">
                     Связаться с поддержкой
                   </a>
                 </Button>

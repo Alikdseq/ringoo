@@ -16,6 +16,7 @@ import {
   type ManagerManifestPhotos,
 } from '@/lib/staff/manager-photo';
 import { resolvePublicMediaSrc, shouldUnoptimizeImage } from '@/lib/image-url';
+import { RINGOO_WHATSAPP_URL } from '@/lib/contacts';
 import { getRatingsSummary } from '@/lib/api/services/orders.service';
 import type { Store } from '@/types';
 import { isPublicStoreMapCandidate } from '@/lib/stores/publicStoreMap';
@@ -37,8 +38,7 @@ const StoresMap = dynamic(
   }
 );
 
-const WHATSAPP_NUMBER = '79184157788';
-const WHATSAPP_LINK = `https://wa.me/${WHATSAPP_NUMBER}`;
+const WHATSAPP_LINK = RINGOO_WHATSAPP_URL;
 
 function StarRating({ value, max = 5 }: { value: number; max?: number }) {
   const v = Math.min(max, Math.max(0, value));

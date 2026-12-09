@@ -1,7 +1,8 @@
 'use client';
 
-const WHATSAPP_NUMBER = '79184157788';
-const WHATSAPP_LINK = `https://wa.me/${WHATSAPP_NUMBER}`;
+import { RINGOO_WHATSAPP_URL } from '@/lib/contacts';
+
+const WHATSAPP_LINK = RINGOO_WHATSAPP_URL;
 
 export function WhatsAppFAB() {
   return (
