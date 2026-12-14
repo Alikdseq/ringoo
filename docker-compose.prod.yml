@@ -33,7 +33,8 @@ x-backend-prod-env: &backend-prod-env
   # Next rewrites /media → web; Django must serve MEDIA_ROOT when DEBUG=False.
   # Set SERVE_MEDIA=0 only if an external proxy serves the media volume instead.
   SERVE_MEDIA: ${SERVE_MEDIA:-1}
-  ADMIN_OTP_ENABLED: "1"
+  # Временно 0 = вход staff по телефону+паролю без TOTP. Вернуть MFA: ADMIN_OTP_ENABLED=1
+  ADMIN_OTP_ENABLED: ${ADMIN_OTP_ENABLED:-0}
   TRUST_PROXY: ${TRUST_PROXY:-1}
   AXES_IPWARE_PROXY_COUNT: ${AXES_IPWARE_PROXY_COUNT:-1}
   SBER_ECOM_ENABLED: ${SBER_ECOM_ENABLED:-false}

@@ -40,15 +40,11 @@ function AdminLoginContent() {
         queryFn: () => fetchStaffAccess(),
       });
       if (access.staff !== true) {
-        setError(
-          'Доступ только для сотрудников с подтверждённым вторым фактором (TOTP).'
-        );
+        setError('Доступ только для сотрудников.');
         return;
       }
     } catch {
-      setError(
-        'Доступ только для сотрудников с подтверждённым вторым фактором (TOTP).'
-      );
+      setError('Доступ только для сотрудников.');
       return;
     }
     router.push(next);

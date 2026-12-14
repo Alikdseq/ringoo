@@ -71,25 +71,29 @@ if not ALLOWED_HOSTS:
     )
 
 # ---------------------------------------------------------------------------
-# MFA / OTP — обязателен для Django Admin в production
+# MFA / OTP — в production по умолчанию включён (base.py fail-closed).
+# Временное отключение: ADMIN_OTP_ENABLED=0 (телефон+пароль для staff).
+# При 0 не подключаем OTP apps/middleware и не требуем TOTP-claim.
 # ---------------------------------------------------------------------------
 if not ADMIN_OTP_ENABLED:
-    raise ImproperlyConfigured(
-        "ADMIN_OTP_ENABLED must be true in production. Enroll TOTP devices "
-        "for every staff/superuser before go-live. "
-        "Set ADMIN_OTP_ENABLED=1 (default for production settings)."
+    import logging
+
+    logging.getLogger("ringoo.security").warning(
+        "ADMIN_OTP_ENABLED=0: TOTP for Django Admin / Admin API / Next Admin is disabled. "
+        "Re-enable with ADMIN_OTP_ENABLED=1 as soon as practical."
     )
-# Гарантируем приложения OTP (на случай если base загрузился иначе)
-for _otp_app in ("django_otp", "django_otp.plugins.otp_totp"):
-    if _otp_app not in INSTALLED_APPS:
-        INSTALLED_APPS.append(_otp_app)
-if "django_otp.middleware.OTPMiddleware" not in MIDDLEWARE:
-    # После AuthenticationMiddleware
-    try:
-        _auth_idx = MIDDLEWARE.index("django.contrib.auth.middleware.AuthenticationMiddleware")
-        MIDDLEWARE.insert(_auth_idx + 1, "django_otp.middleware.OTPMiddleware")
-    except ValueError:
-        MIDDLEWARE.append("django_otp.middleware.OTPMiddleware")
+else:
+    # Гарантируем приложения OTP (на случай если base загрузился иначе)
+    for _otp_app in ("django_otp", "django_otp.plugins.otp_totp"):
+        if _otp_app not in INSTALLED_APPS:
+            INSTALLED_APPS.append(_otp_app)
+    if "django_otp.middleware.OTPMiddleware" not in MIDDLEWARE:
+        # После AuthenticationMiddleware
+        try:
+            _auth_idx = MIDDLEWARE.index("django.contrib.auth.middleware.AuthenticationMiddleware")
+            MIDDLEWARE.insert(_auth_idx + 1, "django_otp.middleware.OTPMiddleware")
+        except ValueError:
+            MIDDLEWARE.append("django_otp.middleware.OTPMiddleware")
 
 # ---------------------------------------------------------------------------
 # Database

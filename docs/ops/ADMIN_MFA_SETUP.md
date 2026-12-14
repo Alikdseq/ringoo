@@ -1,8 +1,28 @@
 # Admin MFA (TOTP) — Ringoo
 
-## Что защищено
+## Временное отключение (текущий режим)
 
-При `ADMIN_OTP_ENABLED=1` (обязательно в production):
+Чтобы staff входил **только по телефону и паролю** без Google Authenticator:
+
+1. В `.env` / `.env.production` на сервере: `ADMIN_OTP_ENABLED=0`
+2. Перезапустить контейнер `web` (compose подхватывает `${ADMIN_OTP_ENABLED:-0}`).
+
+При `ADMIN_OTP_ENABLED=0`:
+
+- Django Admin HTML — обычный вход staff, без OTPAdminSite / TOTP-поля
+- Admin API — без требования JWT-claim `admin_mfa`
+- Next Admin — после пароля сразу доступ (без экрана TOTP)
+
+Права `is_staff`, группы `ringoo_*`, JWT и пароли **не отключаются**.  
+Устройства TOTP в БД **не удаляются** — при возврате MFA они снова используются.
+
+## Включение MFA обратно
+
+1. `ADMIN_OTP_ENABLED=1` в env
+2. Перезапуск `web`
+3. Enrollment для каждого staff/superuser (см. ниже)
+
+## Что защищено при `ADMIN_OTP_ENABLED=1`
 
 1. **Django Admin HTML** — `OTPAdminSite` + `OTPMiddleware`.
 2. **Admin API** `/api/v1/admin/*` — permission `AdminMfaVerified` (JWT claim `admin_mfa=1`).
@@ -36,11 +56,22 @@ print(d.config_url)
 
 Альтернатива: войти в Django Admin после создания device через UI django-otp (если доступен).
 
-## Ежедневный вход в Next Admin
+## Ежедневный вход в Next Admin (когда MFA включена)
 
 1. Телефон + пароль.
 2. Код TOTP.
 3. Сервер выдаёт новые JWT с `admin_mfa=1`.
+
+## Роли в Next Admin
+
+| Роль | Как назначить | Доступ |
+|------|---------------|--------|
+| Покупатель | нет staff | только сайт |
+| Сотрудник (staff) | «Выдать staff» + нужные галочки групп | разделы по группам |
+| Администратор | «Назначить администратором» | staff + все операционные `ringoo_*` (не superuser) |
+| Суперпользователь | только отдельно / Django | полный обход групп |
+
+Назначать staff / группы / роль администратора может **только суперпользователь**.
 
 ## Recovery (контролируемое)
 
@@ -61,4 +92,5 @@ print(d.config_url)
 | Шаг | Статус |
 |-----|--------|
 | Серверный gate + тесты | VERIFIED локально |
-| Enrollment конкретного админа на VPS | **требует ручного действия** |
+| Временное `ADMIN_OTP_ENABLED=0` | поддерживается кодом и compose |
+| Enrollment конкретного админа на VPS | **требует ручного действия** при MFA=1 |

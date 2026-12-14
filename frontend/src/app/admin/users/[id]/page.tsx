@@ -11,6 +11,7 @@ import {
   getAdminUser,
   updateAdminUser,
   RINGOO_ADMIN_GROUPS,
+  hasAdministratorRole,
 } from '@/lib/api/services/adminUsers.service';
 import { useState } from 'react';
 import { formatRuDateTime } from '@/lib/format-date';
@@ -44,8 +45,10 @@ export default function AdminUserDetailPage() {
       is_active?: boolean;
       is_staff?: boolean;
       groups?: string[];
+      grant_administrator_role?: boolean;
     }) => updateAdminUser(userId, payload),
     onSuccess: () => {
+      setDraftGroups(null);
       void refetch();
     },
   });
@@ -82,6 +85,8 @@ export default function AdminUserDetailPage() {
   const groups = draftGroups ?? user.groups ?? [];
   const groupsDirty =
     [...(user.groups ?? [])].sort().join(',') !== [...groups].sort().join(',');
+  const isAdministrator = hasAdministratorRole(user);
+  const canManageRoles = user.is_superuser !== true;
 
   const toggleGroup = (name: string) => {
     setDraftGroups(prev => {
@@ -127,15 +132,32 @@ export default function AdminUserDetailPage() {
               Удалить
             </Button>
           ) : null}
-          <Button
-            type="button"
-            variant={user.is_staff ? 'outline' : 'primary'}
-            size="sm"
-            onClick={() => updateMutation.mutate({ is_staff: !user.is_staff })}
-            disabled={updateMutation.isPending}
-          >
-            {user.is_staff ? 'Снять права staff' : 'Выдать staff'}
-          </Button>
+          {canManageRoles ? (
+            <>
+              <Button
+                type="button"
+                variant={user.is_staff ? 'outline' : 'primary'}
+                size="sm"
+                onClick={() => updateMutation.mutate({ is_staff: !user.is_staff })}
+                disabled={updateMutation.isPending}
+              >
+                {user.is_staff ? 'Снять права staff' : 'Выдать staff'}
+              </Button>
+              <Button
+                type="button"
+                variant={isAdministrator ? 'outline' : 'primary'}
+                size="sm"
+                onClick={() =>
+                  updateMutation.mutate({ grant_administrator_role: !isAdministrator })
+                }
+                disabled={updateMutation.isPending}
+              >
+                {isAdministrator ? 'Снять роль администратора' : 'Назначить администратором'}
+              </Button>
+            </>
+          ) : (
+            <span className="self-center text-xs text-zinc-500">Суперпользователь</span>
+          )}
         </div>
       </div>
 
@@ -214,8 +236,14 @@ export default function AdminUserDetailPage() {
           <h2 className="text-sm font-semibold text-zinc-900">Группы доступа ringoo_*</h2>
           <p className="text-xs text-zinc-500">
             Назначать группы может только суперпользователь. Без групп пункты меню админки
-            скрыты.
+            скрыты. Кнопка «Назначить администратором» выдаёт staff и все операционные группы
+            ниже (это не суперпользователь).
           </p>
+          {isAdministrator ? (
+            <p className="rounded-md bg-emerald-50 px-2 py-1 text-xs text-emerald-800">
+              Сейчас: роль администратора (staff + все операционные группы).
+            </p>
+          ) : null}
           <ul className="space-y-2">
             {RINGOO_ADMIN_GROUPS.map(name => (
               <li key={name}>

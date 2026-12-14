@@ -39,8 +39,11 @@ export interface AdminUserUpdatePayload {
   is_active?: boolean;
   is_staff?: boolean;
   groups?: string[];
+  /** Суперпользователь: staff + все RINGOO_ADMIN_GROUPS (не is_superuser). */
+  grant_administrator_role?: boolean;
 }
 
+/** Операционные группы «роли администратора» (без ringoo_bonus). */
 export const RINGOO_ADMIN_GROUPS = [
   'ringoo_orders',
   'ringoo_catalog',
@@ -50,6 +53,15 @@ export const RINGOO_ADMIN_GROUPS = [
   'ringoo_users',
   'ringoo_stores',
 ] as const;
+
+export function hasAdministratorRole(user: {
+  is_staff?: boolean;
+  groups?: string[] | null;
+}): boolean {
+  if (!user.is_staff) return false;
+  const groups = user.groups ?? [];
+  return RINGOO_ADMIN_GROUPS.every(g => groups.includes(g));
+}
 
 export async function getAdminUsers(
   params: AdminUserListParams = {}

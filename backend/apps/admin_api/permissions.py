@@ -27,6 +27,18 @@ ALL_ADMIN_GROUPS = (
     RINGOO_GROUP_BONUS,
 )
 
+# «Роль администратора» в Next Admin: staff + все операционные группы (без ringoo_bonus).
+# Не путать с is_superuser — суперпользователь назначается только отдельно / через Django.
+ADMINISTRATOR_ROLE_GROUPS = (
+    RINGOO_GROUP_ORDERS,
+    RINGOO_GROUP_CATALOG,
+    RINGOO_GROUP_CONTENT,
+    RINGOO_GROUP_CRM,
+    RINGOO_GROUP_REPORTS,
+    RINGOO_GROUP_USERS,
+    RINGOO_GROUP_STORES,
+)
+
 
 class IsStaff(BasePermission):
     """Разрешает доступ только пользователям с is_staff=True."""

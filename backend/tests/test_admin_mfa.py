@@ -179,3 +179,61 @@ class AdminMfaGateTests(TestCase):
             format="json",
         )
         self.assertIn(second.status_code, (401, 400))
+
+
+@override_settings(ADMIN_OTP_ENABLED=False)
+class AdminMfaDisabledTests(TestCase):
+    """При ADMIN_OTP_ENABLED=0 staff входит без TOTP; покупатель по-прежнему без Admin API."""
+
+    def setUp(self):
+        self.api = APIClient()
+        self.staff = _staff(phone="79003000011")
+
+    def test_password_login_no_mfa_required(self):
+        resp = self.api.post(
+            "/api/v1/auth/token/",
+            {"username": self.staff.phone, "password": "pass12345xx"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("admin_mfa_required", resp.data)
+        access = resp.data.get("access")
+        self.assertTrue(access)
+        self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        staff_access = self.api.get("/api/v1/auth/staff-access/")
+        self.assertEqual(staff_access.status_code, 200)
+        self.assertTrue(staff_access.data.get("staff"))
+        dash = self.api.get("/api/v1/admin/dashboard/stats/")
+        self.assertEqual(dash.status_code, 200)
+
+    def test_customer_still_denied_admin_api(self):
+        customer = User.objects.create_user(
+            phone="79003000098", password="pass12345xx", is_staff=False
+        )
+        resp = self.api.post(
+            "/api/v1/auth/token/",
+            {"username": customer.phone, "password": "pass12345xx"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.data['access']}")
+        self.assertEqual(self.api.get("/api/v1/auth/staff-access/").status_code, 403)
+        self.assertEqual(self.api.get("/api/v1/admin/dashboard/stats/").status_code, 403)
+
+    def test_inactive_staff_cannot_login(self):
+        self.staff.is_active = False
+        self.staff.save(update_fields=["is_active"])
+        resp = self.api.post(
+            "/api/v1/auth/token/",
+            {"username": self.staff.phone, "password": "pass12345xx"},
+            format="json",
+        )
+        self.assertIn(resp.status_code, (400, 401))
+
+    def test_wrong_password_denied(self):
+        resp = self.api.post(
+            "/api/v1/auth/token/",
+            {"username": self.staff.phone, "password": "wrong-password"},
+            format="json",
+        )
+        self.assertIn(resp.status_code, (400, 401))

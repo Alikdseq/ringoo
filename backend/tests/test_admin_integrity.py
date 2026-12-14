@@ -11,6 +11,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.admin_api.permissions import (
+    ADMINISTRATOR_ROLE_GROUPS,
     ALL_ADMIN_GROUPS,
     RINGOO_GROUP_CATALOG,
     RINGOO_GROUP_ORDERS,
@@ -243,3 +244,38 @@ class TestAdminIntegrityChains(TestCase):
             format="json",
         )
         self.assertEqual(denied.status_code, 400)
+
+    def test_superuser_grants_administrator_role(self):
+        target = CustomUser.objects.create_user("79990000031", password="secretpass123", is_staff=False)
+        self.client.force_authenticate(user=self.superuser)
+        r = self.client.patch(
+            f"/api/v1/admin/users/{target.id}/patch/",
+            {"grant_administrator_role": True},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+        body = r.json()
+        self.assertTrue(body["is_staff"])
+        self.assertFalse(body["is_superuser"])
+        self.assertEqual(set(body["groups"]), set(ADMINISTRATOR_ROLE_GROUPS))
+
+        # staff с ringoo_users не может самоповыситься через grant_administrator_role
+        self.client.force_authenticate(user=self.staff_full)
+        denied = self.client.patch(
+            f"/api/v1/admin/users/{self.staff_full.id}/patch/",
+            {"grant_administrator_role": True},
+            format="json",
+        )
+        self.assertEqual(denied.status_code, 400)
+
+        # revoke role keeps user non-superuser and drops operational groups
+        self.client.force_authenticate(user=self.superuser)
+        revoke = self.client.patch(
+            f"/api/v1/admin/users/{target.id}/patch/",
+            {"grant_administrator_role": False},
+            format="json",
+        )
+        self.assertEqual(revoke.status_code, 200, revoke.content)
+        self.assertTrue(revoke.json()["is_staff"])
+        self.assertFalse(revoke.json()["is_superuser"])
+        self.assertEqual(revoke.json()["groups"], [])

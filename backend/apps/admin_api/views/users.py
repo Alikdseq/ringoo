@@ -10,7 +10,12 @@ from rest_framework.response import Response
 from apps.audit.services import log_admin_action
 from apps.users.models import CustomUser, DeliveryAddress, UserProfile
 
-from ..permissions import ALL_ADMIN_GROUPS, RINGOO_GROUP_USERS, admin_permissions
+from ..permissions import (
+    ADMINISTRATOR_ROLE_GROUPS,
+    ALL_ADMIN_GROUPS,
+    RINGOO_GROUP_USERS,
+    admin_permissions,
+)
 
 
 class UserListSerializer(serializers.ModelSerializer):
@@ -94,10 +99,13 @@ class UserAdminUpdateSerializer(serializers.ModelSerializer):
         required=False,
         write_only=True,
     )
+    # Удобный флаг для UI: true → is_staff + ADMINISTRATOR_ROLE_GROUPS; false → снять эти группы.
+    # is_superuser никогда не выставляется. Только суперпользователь (см. validate_*).
+    grant_administrator_role = serializers.BooleanField(required=False, write_only=True)
 
     class Meta:
         model = CustomUser
-        fields = ("is_active", "is_staff", "groups")
+        fields = ("is_active", "is_staff", "groups", "grant_administrator_role")
 
     def validate_is_active(self, value):
         """Запрет самоблокировки и деактивации суперпользователей."""
@@ -142,14 +150,42 @@ class UserAdminUpdateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"Неизвестные группы: {', '.join(unknown)}")
         return value
 
+    def validate_grant_administrator_role(self, value):
+        request = self.context.get("request")
+        user = getattr(request, "user", None) if request else None
+        if value is None:
+            return value
+        if not user or not user.is_authenticated or not user.is_superuser:
+            raise serializers.ValidationError(
+                "Только суперпользователь может назначать или снимать роль администратора."
+            )
+        return value
+
     def update(self, instance, validated_data):
+        grant_admin = validated_data.pop("grant_administrator_role", None)
         groups = validated_data.pop("groups", None)
+
+        if grant_admin is True:
+            validated_data["is_staff"] = True
+            groups = list(ADMINISTRATOR_ROLE_GROUPS)
+        elif grant_admin is False:
+            # Снять операционные группы роли; staff оставляем (можно снять отдельно).
+            # ringoo_bonus не трогаем, если был назначен вручную — убираем только role-группы.
+            current = set(
+                instance.groups.filter(name__in=ALL_ADMIN_GROUPS).values_list("name", flat=True)
+            )
+            groups = sorted(current - set(ADMINISTRATOR_ROLE_GROUPS))
+
         instance = super().update(instance, validated_data)
         if groups is not None:
-            ringoo_groups = Group.objects.filter(name__in=ALL_ADMIN_GROUPS)
-            instance.groups.remove(*ringoo_groups)
+            ringoo_groups = list(Group.objects.filter(name__in=ALL_ADMIN_GROUPS))
+            if ringoo_groups:
+                instance.groups.remove(*ringoo_groups)
             if groups:
-                to_add = Group.objects.filter(name__in=groups)
+                to_add = []
+                for name in groups:
+                    group, _ = Group.objects.get_or_create(name=name)
+                    to_add.append(group)
                 instance.groups.add(*to_add)
         return instance
 
@@ -189,9 +225,10 @@ class UserAdminDetailView(RetrieveAPIView):
 
 class UserAdminUpdateView(UpdateAPIView):
     """
-    PATCH /api/v1/admin/users/{id}/ — is_active, is_staff, groups.
-    groups — только суперпользователь.
-    Ответ — UserDetailSerializer (с groups).
+    PATCH /api/v1/admin/users/{id}/ — is_active, is_staff, groups,
+    grant_administrator_role (удобный флаг роли администратора).
+    groups / grant_administrator_role / is_staff — только суперпользователь.
+    Ответ — UserDetailSerializer (с groups). Не выставляет is_superuser.
     """
 
     permission_classes = admin_permissions(RINGOO_GROUP_USERS)

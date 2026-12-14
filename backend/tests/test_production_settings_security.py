@@ -90,3 +90,14 @@ class ProductionSettingsGuardTests(SimpleTestCase):
         if "IMPROPER" in out:
             # Не ожидаем IMPROPER при валидном env; если есть — fail
             self.fail(f"Unexpected ImproperlyConfigured for valid env: {out[-800:]}")
+
+    def test_admin_otp_disabled_is_allowed(self):
+        """Временное ADMIN_OTP_ENABLED=0 больше не роняет production settings."""
+        (BACKEND_ROOT / "tmp").mkdir(exist_ok=True)
+        proc = _run_production_import({**_BASE_OK, "ADMIN_OTP_ENABLED": "0"})
+        out = (proc.stdout or "") + (proc.stderr or "")
+        self.assertNotIn("IMPROPER", out, msg=out[-800:])
+        self.assertTrue(
+            "SETUP_OK" in out or "OTHER" in out,
+            msg=out[-1200:],
+        )
