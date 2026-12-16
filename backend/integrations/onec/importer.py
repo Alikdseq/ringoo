@@ -23,6 +23,7 @@ from django.utils.text import slugify
 from apps.products.models import Category, Product
 from apps.products.utils import unique_product_slug
 from apps.stores.models import Stock, Store
+from apps.stores.utils import transliterate_ru
 
 from .parser import (
     MONEY_MAX,
@@ -225,120 +226,294 @@ def _folder_index(folders: list[OneCFolder]) -> dict[str, OneCFolder]:
     return {f.code: f for f in folders}
 
 
+def _category_name_slug(name: str) -> str:
+    """Транслит названия в slug. Латиница остаётся как есть (Infinix → infinix)."""
+    text = (name or "").strip().replace("/", " ").replace("\\", " ")
+    return slugify(transliterate_ru(text))
+
+
+def _compose_category_slug(
+    name: str,
+    parent_name: str | None,
+    code: str,
+    used: set[str],
+) -> str:
+    """
+    Стабильный slug: «родитель-название» (planshety-infinix).
+    Если занят — суффикс -2, -3, … Один и тот же набор used даёт один и тот же slug.
+    """
+    own = _category_name_slug(name) or slugify(code) or "category"
+    prefix = _category_name_slug(parent_name or "")
+    base = f"{prefix}-{own}" if prefix else own
+    base = base[:240] or "category"
+    candidate = base
+    n = 2
+    while candidate in used:
+        suffix = f"-{n}"
+        candidate = f"{base[: 255 - len(suffix)]}{suffix}"
+        n += 1
+    used.add(candidate)
+    return candidate
+
+
+def _resolve_folder_parent(
+    parent_code: str,
+    *,
+    folder_codes: set[str],
+    planned: dict[str, CategoryAction],
+    existing_by_code: dict[str, Category],
+) -> tuple[str, Any]:
+    """
+    root — папка верхнего уровня.
+    existing — родитель уже есть в базе (или сопоставлен в этом плане) и известен его pk.
+    new — родитель будет создан раньше в этом же плане, pk ещё нет.
+    parent_skipped — родитель в плане есть, но его не создаём и не сопоставляем.
+    missing — parent_code нет ни в XML, ни в базе.
+    """
+    if not parent_code:
+        return "root", None
+    planned_action = planned.get(parent_code)
+    if planned_action is not None:
+        if planned_action.action == "skip":
+            return "parent_skipped", None
+        if planned_action.action == "update" and planned_action.site_id:
+            return "existing", uuid.UUID(planned_action.site_id)
+        if planned_action.action in ("create", "update"):
+            return "new", None
+        return "parent_skipped", None
+    existing_parent = existing_by_code.get(parent_code)
+    if existing_parent is not None:
+        return "existing", existing_parent.id
+    if parent_code not in folder_codes:
+        return "missing", None
+    return "missing", None
+
+
 def _plan_categories(folders: list[OneCFolder]) -> tuple[list[CategoryAction], list[dict[str, Any]]]:
+    """
+    Сопоставление папок 1С с категориями сайта.
+
+    1. Точный onec_code → update, slug не меняется.
+    2. Пустой onec_code только при том же названии и том же родителе.
+    3. То же имя в другом родителе → новая категория, чужой код не трогаем.
+    4. Занятый slug → другой уникальный slug, старая категория остаётся.
+    5. Нет родителя ни в XML, ни в базе, или родитель сам skip → категорию не создаём.
+    """
     issues: list[dict[str, Any]] = []
     actions: list[CategoryAction] = []
-    existing = {c.onec_code: c for c in Category.objects.exclude(onec_code__isnull=True).exclude(onec_code="")}
-    by_slug = {c.slug: c for c in Category.objects.all()}
 
     seen_codes: set[str] = set()
     unique_folders: list[OneCFolder] = []
-    for f in folders:
-        if f.code in seen_codes:
+    for folder in folders:
+        if folder.code in seen_codes:
             issues.append(
                 {
                     "type": "folder_duplicate_code",
-                    "code": f.code,
-                    "name": f.name,
+                    "code": folder.code,
+                    "name": folder.name,
                 }
             )
             continue
-        seen_codes.add(f.code)
-        unique_folders.append(f)
+        seen_codes.add(folder.code)
+        unique_folders.append(folder)
     folders = unique_folders
 
-    # Проверка битых родителей внутри файла
-    codes = {f.code for f in folders}
-    for f in folders:
-        if f.parent_code and f.parent_code not in codes:
+    folder_codes = {folder.code for folder in folders}
+    parent_names = {folder.code: folder.name for folder in folders}
+
+    all_categories = list(Category.objects.all())
+    existing_by_code: dict[str, Category] = {}
+    used_slugs: set[str] = set()
+    uncoded: dict[tuple[str | None, str], list[Category]] = defaultdict(list)
+    for cat in all_categories:
+        used_slugs.add(cat.slug)
+        code = (cat.onec_code or "").strip()
+        if code:
+            existing_by_code[code] = cat
+            continue
+        parent_key = str(cat.parent_id) if cat.parent_id else None
+        uncoded[(parent_key, (cat.title or "").strip())].append(cat)
+
+    reported_missing: set[str] = set()
+    for folder in folders:
+        if (
+            folder.parent_code
+            and folder.parent_code not in folder_codes
+            and folder.parent_code not in existing_by_code
+        ):
+            reported_missing.add(folder.code)
             issues.append(
                 {
                     "type": "folder_missing_parent",
-                    "code": f.code,
-                    "parent_code": f.parent_code,
-                    "name": f.name,
+                    "code": folder.code,
+                    "parent_code": folder.parent_code,
+                    "name": folder.name,
                 }
             )
 
-    # Топологический порядок: сначала без родителя / родители раньше детей
     remaining = list(folders)
     ordered: list[OneCFolder] = []
     seen: set[str] = set()
     while remaining:
         progress = False
         nxt: list[OneCFolder] = []
-        for f in remaining:
-            if not f.parent_code or f.parent_code in seen or f.parent_code not in codes:
-                ordered.append(f)
-                seen.add(f.code)
+        for folder in remaining:
+            if not folder.parent_code or folder.parent_code in seen or folder.parent_code not in folder_codes:
+                ordered.append(folder)
+                seen.add(folder.code)
                 progress = True
             else:
-                nxt.append(f)
+                nxt.append(folder)
         if not progress:
             ordered.extend(nxt)
             break
         remaining = nxt
 
-    for f in ordered:
-        if f.code in existing:
-            cat = existing[f.code]
-            actions.append(
-                CategoryAction(
-                    onec_code=f.code,
-                    name=f.name,
-                    parent_code=f.parent_code,
-                    action="update",
+    planned: dict[str, CategoryAction] = {}
+
+    for folder in ordered:
+        title = (folder.name or "").strip()
+        if folder.code in existing_by_code:
+            cat = existing_by_code[folder.code]
+            status, _parent_pk = _resolve_folder_parent(
+                folder.parent_code,
+                folder_codes=folder_codes,
+                planned=planned,
+                existing_by_code=existing_by_code,
+            )
+            if status in ("missing", "parent_skipped"):
+                # Не update: иначе apply сдвинет узел или обновит его при битом родителе.
+                if status == "parent_skipped":
+                    issue_type = "folder_parent_skipped"
+                    notes = "Родитель пропускается — существующую категорию не обновляем и не переносим"
+                else:
+                    issue_type = "folder_missing_parent"
+                    notes = "Родитель не найден — существующую категорию не обновляем и не переносим в корень"
+                if not (status == "missing" and folder.code in reported_missing):
+                    issues.append(
+                        {
+                            "type": issue_type,
+                            "code": folder.code,
+                            "parent_code": folder.parent_code,
+                            "name": folder.name,
+                            "onec_code": folder.code,
+                        }
+                    )
+                    reported_missing.add(folder.code)
+                action = CategoryAction(
+                    onec_code=folder.code,
+                    name=folder.name,
+                    parent_code=folder.parent_code,
+                    action="skip",
                     site_id=str(cat.id),
                     site_slug=cat.slug,
-                    notes="Сопоставлено по onec_code",
+                    notes=notes,
                 )
+                actions.append(action)
+                planned[folder.code] = action
+                continue
+            action = CategoryAction(
+                onec_code=folder.code,
+                name=folder.name,
+                parent_code=folder.parent_code,
+                action="update",
+                site_id=str(cat.id),
+                site_slug=cat.slug,
+                notes="Сопоставлено по onec_code; slug не меняется",
             )
+            actions.append(action)
+            planned[folder.code] = action
             continue
-        slug_guess = slugify(f.name) or slugify(f.code) or f.code.lower()
-        hit = by_slug.get(slug_guess)
-        if hit and not hit.onec_code:
-            actions.append(
-                CategoryAction(
-                    onec_code=f.code,
-                    name=f.name,
-                    parent_code=f.parent_code,
+
+        status, parent_pk = _resolve_folder_parent(
+            folder.parent_code,
+            folder_codes=folder_codes,
+            planned=planned,
+            existing_by_code=existing_by_code,
+        )
+        if status in ("missing", "parent_skipped"):
+            if status == "parent_skipped":
+                issues.append(
+                    {
+                        "type": "folder_parent_skipped",
+                        "code": folder.code,
+                        "parent_code": folder.parent_code,
+                        "name": folder.name,
+                    }
+                )
+            elif folder.code not in reported_missing:
+                issues.append(
+                    {
+                        "type": "folder_missing_parent",
+                        "code": folder.code,
+                        "parent_code": folder.parent_code,
+                        "name": folder.name,
+                    }
+                )
+            reported_missing.add(folder.code)
+            action = CategoryAction(
+                onec_code=folder.code,
+                name=folder.name,
+                parent_code=folder.parent_code,
+                action="skip",
+                notes=(
+                    "Родитель не будет создан — категорию в корень не помещаем"
+                    if status == "parent_skipped"
+                    else "Родитель не найден ни в XML, ни в базе — категорию не создаём"
+                ),
+            )
+            actions.append(action)
+            planned[folder.code] = action
+            continue
+
+        if status in ("root", "existing"):
+            parent_key = None if status == "root" else str(parent_pk)
+            hits = uncoded.get((parent_key, title), [])
+            if len(hits) == 1:
+                hit = hits[0]
+                uncoded[(parent_key, title)] = []
+                action = CategoryAction(
+                    onec_code=folder.code,
+                    name=folder.name,
+                    parent_code=folder.parent_code,
                     action="update",
                     site_id=str(hit.id),
                     site_slug=hit.slug,
-                    notes="Сопоставлено по slug названия; будет записан onec_code",
+                    notes="Сопоставлено по названию и родителю; slug не меняется, будет записан onec_code",
                 )
-            )
-        elif hit and hit.onec_code and hit.onec_code != f.code:
-            actions.append(
-                CategoryAction(
-                    onec_code=f.code,
-                    name=f.name,
-                    parent_code=f.parent_code,
-                    action="skip",
-                    site_id=str(hit.id),
-                    site_slug=hit.slug,
-                    notes="Конфликт: slug занят другой категорией с другим onec_code",
+                actions.append(action)
+                planned[folder.code] = action
+                existing_by_code[folder.code] = hit
+                continue
+            if len(hits) > 1:
+                issues.append(
+                    {
+                        "type": "category_title_parent_ambiguous",
+                        "onec_code": folder.code,
+                        "name": folder.name,
+                        "parent_code": folder.parent_code,
+                        "candidates": [str(item.id) for item in hits],
+                    }
                 )
-            )
-            issues.append(
-                {
-                    "type": "category_slug_conflict",
-                    "onec_code": f.code,
-                    "slug": hit.slug,
-                    "existing_onec_code": hit.onec_code,
-                }
-            )
-        else:
-            actions.append(
-                CategoryAction(
-                    onec_code=f.code,
-                    name=f.name,
-                    parent_code=f.parent_code,
-                    action="create",
-                    site_slug=slug_guess,
-                    notes="Новая категория; slug сайта сохранится при создании",
-                )
-            )
+
+        parent_title = None
+        if folder.parent_code:
+            parent_title = parent_names.get(folder.parent_code) or ""
+            if not parent_title:
+                parent_row = existing_by_code.get(folder.parent_code)
+                if parent_row is not None:
+                    parent_title = parent_row.title
+        slug = _compose_category_slug(folder.name, parent_title, folder.code, used_slugs)
+        action = CategoryAction(
+            onec_code=folder.code,
+            name=folder.name,
+            parent_code=folder.parent_code,
+            action="create",
+            site_slug=slug,
+            notes="Новая категория под своим родителем; чужой onec_code и чужой slug не меняются",
+        )
+        actions.append(action)
+        planned[folder.code] = action
     return actions, issues
 
 
@@ -379,6 +554,7 @@ def _aggregate_products(
 def _plan_products(
     rows: list[OneCProductRow],
     folder_codes: set[str],
+    category_actions: list[CategoryAction] | None = None,
 ) -> tuple[list[ProductAction], list[StockAction], list[dict[str, Any]], list[dict[str, Any]]]:
     issues: list[dict[str, Any]] = []
     product_actions: list[ProductAction] = []
@@ -387,18 +563,22 @@ def _plan_products(
 
     existing_by_onec = {p.onec_code: p for p in Product.objects.exclude(onec_code__isnull=True).exclude(onec_code="")}
     existing_by_sku = {p.sku: p for p in Product.objects.exclude(sku__isnull=True).exclude(sku="") if p.sku}
+    skipped_folders = {a.onec_code for a in (category_actions or []) if a.action == "skip"}
 
     agg = _aggregate_products(rows)
 
     for code, data in agg.items():
         parent = data["parent_code"]
-        if parent and parent not in folder_codes:
+        folder_skipped = bool(parent) and parent in skipped_folders
+        folder_absent = bool(parent) and parent not in folder_codes
+        if folder_absent or folder_skipped:
             issues.append(
                 {
                     "type": "product_missing_category",
                     "onec_code": code,
                     "parent_code": parent,
                     "name": data["name"],
+                    "reason": "parent_skipped" if folder_skipped else "parent_not_in_export",
                 }
             )
 
@@ -483,7 +663,11 @@ def _plan_products(
                 # всё равно планируем остатки для отчёта
             # не матчим только по названию — слишком опасно
 
-        if matched and matched_by:
+        # Папка из этой выгрузки, которую не создаём и не сопоставляем:
+        # карточку не обновляем и не создаём. Папки нет в XML — старое правило
+        # для уже сопоставленного товара (категория могла быть загружена раньше).
+        block_card = folder_skipped or (folder_absent and not (matched and matched_by))
+        if matched and matched_by and not block_card:
             product_actions.append(
                 ProductAction(
                     onec_code=code,
@@ -498,7 +682,7 @@ def _plan_products(
                 )
             )
         elif not any(a.onec_code == code and a.action == "ambiguous" for a in product_actions):
-            if parent and parent not in folder_codes:
+            if block_card:
                 product_actions.append(
                     ProductAction(
                         onec_code=code,
@@ -506,7 +690,14 @@ def _plan_products(
                         parent_code=parent,
                         price=price_str,
                         action="skip",
-                        notes="Нет папки в выгрузке — не создаём карточку без согласования",
+                        site_id=str(matched.id) if matched else None,
+                        site_slug=matched.slug if matched else None,
+                        matched_by=matched_by,
+                        notes=(
+                            "Родительская папка не будет создана — карточку не создаём и не обновляем"
+                            if folder_skipped
+                            else "Нет папки в выгрузке — не создаём карточку без согласования"
+                        ),
                     )
                 )
             elif price_str is None:
@@ -995,7 +1186,11 @@ def plan_from_parsed(
 
     folder_codes = {f.code for f in parsed.folders}
     cat_actions, cat_issues = _plan_categories(parsed.folders)
-    prod_actions, stock_actions, warehouses, prod_issues = _plan_products(parsed.product_rows, folder_codes)
+    prod_actions, stock_actions, warehouses, prod_issues = _plan_products(
+        parsed.product_rows,
+        folder_codes,
+        cat_actions,
+    )
     all_issues = cat_issues + prod_issues
 
     # Этап C: узкий skip остатков только при доказанном product_missing_category того же onec_code.
@@ -1236,25 +1431,58 @@ def _apply_catalog_import_plan(
                 code_to_category.get(action.parent_code)
                 or Category.objects.filter(onec_code=action.parent_code).first()
             )
+        else:
+            parent = None
 
         if action.action == "update" and action.site_id:
             cat = Category.objects.get(pk=action.site_id)
+            current_code = (cat.onec_code or "").strip()
+            incoming = (action.onec_code or "").strip()
+            if current_code and current_code != incoming:
+                raise ValueError(
+                    f"Отказ перезаписи onec_code категории {cat.pk}: {current_code} → {incoming}"
+                )
+            if action.parent_code and parent is None:
+                raise ValueError(
+                    f"Категория {action.onec_code} не обновлена: нет родителя {action.parent_code}"
+                )
+            parent_to_save = parent
             cat.title = action.name
-            cat.onec_code = action.onec_code
-            # Всегда синхронизируем parent с 1С, включая сброс в корень
-            # (parent_code пустой → parent=None). Иначе узел «залипает» под старым родителем.
-            cat.parent = parent
+            if not current_code and incoming:
+                cat.onec_code = incoming
+            cat.parent = parent_to_save
+            # slug намеренно не в update_fields
             cat.save(update_fields=["title", "onec_code", "parent", "updated_at"])
+        elif action.action == "create":
+            if action.parent_code and parent is None:
+                raise ValueError(
+                    f"Категория {action.onec_code} не создана: нет родителя {action.parent_code}"
+                )
+            already = Category.objects.filter(onec_code=action.onec_code).first()
+            if already is not None:
+                cat = already
+                cat.title = action.name
+                cat.parent = parent
+                cat.save(update_fields=["title", "parent", "updated_at"])
+            else:
+                slug = _unique_category_slug(action.site_slug or action.name)
+                cat = Category.objects.create(
+                    title=action.name,
+                    slug=slug,
+                    onec_code=action.onec_code,
+                    parent=parent,
+                    is_active=True,
+                )
         else:
-            slug = _unique_category_slug(action.site_slug or action.name)
-            cat = Category.objects.create(
-                title=action.name,
-                slug=slug,
-                onec_code=action.onec_code,
-                parent=parent,
-                is_active=True,
-            )
+            continue
         code_to_category[action.onec_code] = cat
+
+    expected_categories = sum(1 for item in plan.categories if item.action in ("create", "update"))
+    if len(code_to_category) != expected_categories:
+        raise ValueError(
+            "Применение категорий не совпало с планом: "
+            f"ожидалось {expected_categories}, записано {len(code_to_category)}"
+        )
 
     # Серийность по seriesID в строках остатков текущего плана (не по нулевому qty).
     serial_codes_from_plan = {
@@ -1272,10 +1500,16 @@ def _apply_catalog_import_plan(
             code_to_category.get(action.parent_code) or Category.objects.filter(onec_code=action.parent_code).first()
         )
         if not category:
-            continue
+            raise ValueError(
+                f"Товар {action.onec_code} запланирован как {action.action}, "
+                f"но категория {action.parent_code or '—'} не сопоставлена"
+            )
         price = writable_price(action.price)
         if price is None:
-            continue
+            raise ValueError(
+                f"Товар {action.onec_code} запланирован как {action.action}, "
+                "но цена не может быть записана"
+            )
 
         marked_serial = action.onec_code in serial_codes_from_plan
         if action.action == "update" and action.site_id:
@@ -1304,6 +1538,13 @@ def _apply_catalog_import_plan(
                 is_serial=marked_serial,
             )
             created_products += 1
+
+    expected_products = sum(1 for item in plan.products if item.action in ("create", "update"))
+    if created_products + updated_products != expected_products:
+        raise ValueError(
+            "Применение товаров не совпало с планом: "
+            f"ожидалось {expected_products}, записано {created_products + updated_products}"
+        )
 
     # Склады: только по подтверждённому warehouseId, без create и без match по имени.
     store_by_wid = _stores_by_confirmed_warehouse_id()

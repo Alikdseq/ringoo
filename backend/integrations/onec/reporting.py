@@ -27,8 +27,10 @@ WARNING_ISSUE_TYPES = frozenset(
         # Не ослабляет глобальный stock_without_product (он остаётся severity blocker).
         "stock_skipped_missing_category",
         "folder_missing_parent",
+        "folder_parent_skipped",
         "folder_duplicate_code",
         "category_slug_conflict",
+        "category_title_parent_ambiguous",
         "product_sku_conflict",
     }
 )
