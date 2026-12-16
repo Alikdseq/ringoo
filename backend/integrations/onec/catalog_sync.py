@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 # Глобальный ключ «последний успешный apply» храним как успешный SyncLog.
 STALE_RUNNING_MINUTES = 120
 APPLY_LOCK_CACHE_KEY = "onec:catalog:apply_lock"
+SCHEDULED_SYNC_LOCK_KEY = "onec:catalog:scheduled_sync_lock"
+SCHEDULED_SYNC_LOCK_SECONDS = 45 * 60
 
 
 def _new_run_id() -> str:
@@ -433,6 +435,197 @@ def serialize_sync_log(log) -> dict[str, Any]:
         "triggered_by_id": str(log.triggered_by_id) if log.triggered_by_id else None,
         "created_at": log.created_at.isoformat() if log.created_at else None,
     }
+
+
+def _is_exact_zero(mapping: dict[str, Any], key: str) -> bool:
+    if key not in mapping:
+        return False
+    raw = mapping[key]
+    if isinstance(raw, bool) or raw is None:
+        return False
+    try:
+        return int(raw) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _try_acquire_scheduled_lock(token: str) -> bool:
+    """Один автоматический прогон за раз. Без устойчивого cache.add запуск запрещён."""
+    if not _cache_persists_locks():
+        logger.warning("scheduled catalog sync lock unavailable: cache does not persist")
+        return False
+    try:
+        return bool(cache.add(SCHEDULED_SYNC_LOCK_KEY, token, timeout=SCHEDULED_SYNC_LOCK_SECONDS))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("scheduled catalog sync lock unavailable: %s", exc)
+        return False
+
+
+def _release_scheduled_lock(token: str) -> None:
+    if cache.get(SCHEDULED_SYNC_LOCK_KEY) == token:
+        cache.delete(SCHEDULED_SYNC_LOCK_KEY)
+
+
+def auto_apply_block_reason(dry_run: dict[str, Any], *, anomaly_count: int) -> str | None:
+    """
+    None — план можно передать в apply_saved_plan.
+    Иначе код причины, почему автоматический APPLY запрещён.
+    Сомнение трактуется как запрет.
+    """
+    from apps.products.sync_models import OneCCatalogImportPlan
+    from integrations.onec.importer import SnapshotPolicy
+    from integrations.onec.plan_security import catalog_plan_checksum
+    from integrations.onec.plan_store import PlanStoreError, deserialize_catalog_plan
+    from integrations.onec.reporting import partition_issues
+
+    status = (dry_run.get("status") or "").strip()
+    if status == "failed":
+        return "dry_run_failed"
+    if status != "success":
+        return "dry_run_not_success"
+
+    summary = dry_run.get("summary") if isinstance(dry_run.get("summary"), dict) else {}
+    plan_id = dry_run.get("plan_id") or summary.get("plan_id")
+    if not plan_id:
+        return "plan_missing"
+
+    try:
+        row = OneCCatalogImportPlan.objects.get(pk=plan_id)
+    except (OneCCatalogImportPlan.DoesNotExist, ValueError, TypeError):
+        return "plan_missing"
+
+    if row.status != OneCCatalogImportPlan.STATUS_READY:
+        return "plan_not_ready"
+    if row.expires_at <= timezone.now():
+        return "plan_expired"
+
+    policy = (row.snapshot_policy or "").strip()
+    summary_policy = summary.get("snapshot_policy")
+    if (
+        policy != SnapshotPolicy.PRESENT_ONLY.value
+        or summary_policy != SnapshotPolicy.PRESENT_ONLY.value
+    ):
+        return "snapshot_policy"
+
+    if not _is_exact_zero(summary, "warnings_count") or not _is_exact_zero(dry_run, "warnings_count"):
+        return "warnings"
+    if not _is_exact_zero(summary, "errors_count") or not _is_exact_zero(dry_run, "errors_count"):
+        return "errors"
+    if not _is_exact_zero(summary, "blockers_count") or not _is_exact_zero(summary, "apply_blockers"):
+        return "blockers"
+    if (
+        not _is_exact_zero(summary, "anomalies_count")
+        or not _is_exact_zero(dry_run, "anomalies_count")
+        or anomaly_count != 0
+    ):
+        return "anomalies"
+    if not _is_exact_zero(summary, "planned_stocks_to_zero") or not _is_exact_zero(
+        summary, "stocks_to_zero"
+    ):
+        return "stocks_to_zero"
+    if summary.get("apply_allowed") is not True:
+        return "apply_not_allowed"
+
+    try:
+        restored = deserialize_catalog_plan(
+            row.canonical_payload, storage_version=row.storage_version
+        )
+    except PlanStoreError:
+        return "checksum_mismatch"
+    if catalog_plan_checksum(restored) != row.checksum:
+        return "checksum_mismatch"
+    if summary.get("plan_checksum") != row.checksum:
+        return "checksum_mismatch"
+    if dry_run.get("plan_checksum") not in (None, row.checksum):
+        return "checksum_mismatch"
+    if restored.snapshot_policy != SnapshotPolicy.PRESENT_ONLY.value:
+        return "snapshot_policy"
+    if restored.apply_blockers or restored.stocks_to_zero:
+        return "blockers" if restored.apply_blockers else "stocks_to_zero"
+
+    partitioned = partition_issues(restored.issues or [])
+    if partitioned["blocker"] or partitioned["error"]:
+        return "errors"
+    if partitioned["warning"]:
+        return "warnings"
+    return None
+
+
+def run_scheduled_catalog_sync() -> dict[str, Any]:
+    """
+    Beat: свежий DRY-RUN из 1С, затем APPLY только безопасного PRESENT_ONLY плана.
+    FULL_SNAPSHOT не подтверждается. Сомнительный план остаётся неприменённым.
+    """
+    from integrations.onec.importer import SnapshotPolicy, diagnose_reserved_over_quantity
+
+    token = _new_run_id()
+    if not _try_acquire_scheduled_lock(token):
+        logger.warning("scheduled catalog sync skipped: scheduled_lock")
+        return {"skipped": True, "applied": False, "reason": "scheduled_lock"}
+
+    try:
+        dry_run = run_catalog_import(
+            dry_run=True,
+            from_api=True,
+            snapshot_policy=SnapshotPolicy.PRESENT_ONLY.value,
+        )
+        try:
+            raw_anomalies = diagnose_reserved_over_quantity().get("anomaly_count")
+            anomaly_count = raw_anomalies if type(raw_anomalies) is int and raw_anomalies >= 0 else -1
+        except Exception:  # noqa: BLE001
+            logger.warning("scheduled catalog sync skipped: anomalies")
+            return {
+                "skipped": True,
+                "applied": False,
+                "reason": "anomalies",
+                "plan_id": dry_run.get("plan_id"),
+                "dry_run_status": dry_run.get("status"),
+            }
+        reason = auto_apply_block_reason(dry_run, anomaly_count=anomaly_count)
+        plan_id = dry_run.get("plan_id") or (dry_run.get("summary") or {}).get("plan_id")
+        if reason:
+            logger.warning("scheduled catalog sync skipped: %s", reason)
+            return {
+                "skipped": True,
+                "applied": False,
+                "reason": reason,
+                "plan_id": plan_id,
+                "dry_run_status": dry_run.get("status"),
+            }
+
+        try:
+            applied = run_catalog_import(
+                dry_run=False,
+                from_api=False,
+                plan_id=str(plan_id),
+                snapshot_policy=SnapshotPolicy.PRESENT_ONLY.value,
+                full_snapshot_acknowledged=False,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("scheduled catalog sync apply result is uncertain plan_id=%s", plan_id)
+            return {
+                "skipped": True,
+                "applied": False,
+                "reason": "apply_uncertain",
+                "plan_id": str(plan_id),
+                "dry_run_status": dry_run.get("status"),
+            }
+        ok = applied.get("status") == "success"
+        if not ok:
+            logger.warning(
+                "scheduled catalog sync apply finished status=%s",
+                applied.get("status"),
+            )
+        return {
+            "skipped": not ok,
+            "applied": ok,
+            "reason": None if ok else "apply_failed",
+            "plan_id": str(plan_id),
+            "dry_run_status": dry_run.get("status"),
+            "apply_status": applied.get("status"),
+        }
+    finally:
+        _release_scheduled_lock(token)
 
 
 def sync_status_payload() -> dict[str, Any]:

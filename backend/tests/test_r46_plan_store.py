@@ -440,11 +440,21 @@ class StuckApplyingTests(TestCase):
 
 
 class BypassPathTests(TestCase):
+    @override_settings(ONE_C_API_ENABLED=False)
     def test_beat_skips_apply(self):
         from apps.products.tasks import scheduled_onec_catalog_sync_task
 
-        result = scheduled_onec_catalog_sync_task()
-        self.assertEqual(result.get("reason"), "d2_plan_id_required")
+        with patch("integrations.onec.catalog_sync.run_catalog_import") as dry:
+            result = scheduled_onec_catalog_sync_task()
+        dry.assert_not_called()
+        self.assertTrue(result.get("skipped"))
+        self.assertEqual(result.get("reason"), "scheduled_lock")
+        self.assertFalse(result.get("applied"))
+        self.assertFalse(
+            OneCCatalogImportPlan.objects.filter(
+                status=OneCCatalogImportPlan.STATUS_APPLIED
+            ).exists()
+        )
 
     def test_celery_apply_requires_plan_id(self):
         from apps.products.tasks import run_onec_catalog_sync_task

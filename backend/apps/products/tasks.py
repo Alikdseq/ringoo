@@ -49,16 +49,11 @@ def run_onec_catalog_sync_task(
 @shared_task
 def scheduled_onec_catalog_sync_task():
     """
-    Beat-задача. D.2.1/D.2.3: автоматический APPLY отключён.
+    Beat: DRY-RUN каталога из 1С и APPLY только безопасного PRESENT_ONLY плана.
     """
-    logger.info(
-        "scheduled catalog sync skipped: D.2.1 requires plan_id; Beat APPLY disabled"
-    )
-    return {
-        "skipped": True,
-        "reason": "d2_plan_id_required",
-        "note": "Automatic APPLY via Beat is disabled; use dry-run → plan_id → apply",
-    }
+    from integrations.onec.catalog_sync import run_scheduled_catalog_sync
+
+    return run_scheduled_catalog_sync()
 
 
 @shared_task
