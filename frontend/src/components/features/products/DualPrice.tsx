@@ -16,12 +16,16 @@ type DualPriceProps = {
   showLastPriceLabel?: boolean;
 };
 
+/**
+ * Надпись «Последняя цена»: акцент фирменного зелёного с мягким свечением.
+ * Текст green-700 (контраст ≈5:1 на белом и #f9fafb); неон — только в text-shadow,
+ * чтобы сам текст оставался читаемым. Размер: 13px на мобильных, 14px от sm.
+ */
+const LAST_PRICE_LABEL_CLASS =
+  'text-[13px] font-semibold leading-tight text-green-700 sm:text-sm [text-shadow:0_0_10px_rgba(34,197,94,0.35)]';
+
 function LastPriceLabel({ className }: { className?: string }) {
-  return (
-    <p className={cn('text-xs font-medium text-foreground-muted', className)}>
-      Последняя цена
-    </p>
-  );
+  return <p className={cn(LAST_PRICE_LABEL_CLASS, className)}>Последняя цена</p>;
 }
 
 function pricesEqual(cashPrice: string, nonCashPrice: string): boolean {
@@ -53,7 +57,7 @@ export function DualPrice({
       return (
         <span className={cn('inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5', className)}>
           {showLastPriceLabel ? (
-            <span className="basis-full text-xs font-medium text-foreground-muted">Последняя цена</span>
+            <span className={cn('basis-full', LAST_PRICE_LABEL_CLASS)}>Последняя цена</span>
           ) : null}
           <span className="whitespace-nowrap font-semibold text-foreground">
             {formatMoneyRu(cashPrice)}&nbsp;{CURRENCY_SYMBOL}
@@ -64,7 +68,7 @@ export function DualPrice({
     return (
       <span className={cn('inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5', className)}>
         {showLastPriceLabel ? (
-          <span className="basis-full text-xs font-medium text-foreground-muted">Последняя цена</span>
+          <span className={cn('basis-full', LAST_PRICE_LABEL_CLASS)}>Последняя цена</span>
         ) : null}
         <span className="whitespace-nowrap font-semibold text-foreground">
           {formatMoneyRu(nonCashPrice)}&nbsp;{CURRENCY_SYMBOL}

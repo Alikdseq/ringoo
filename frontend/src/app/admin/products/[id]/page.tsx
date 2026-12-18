@@ -26,6 +26,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Loading, Spinner } from '@/components/ui/Loading';
 import { formatRuDateTime } from '@/lib/format-date';
+import { filterVisibleStockRows } from '@/lib/stock/stockRowVisibility';
 
 interface RouteParams {
   id: string;
@@ -244,7 +245,8 @@ export default function AdminProductEditPage() {
   }
 
   const specs: ProductSpec[] = product.specs ?? [];
-  const stockItems: AdminStockItem[] = stockData?.results ?? [];
+  // Строки с quantity = 0 скрыты из распределения; записи в БД остаются (см. stockRowVisibility).
+  const stockItems: AdminStockItem[] = filterVisibleStockRows(stockData?.results ?? []);
   const productImages = product.images ?? [];
 
   return (

@@ -2,6 +2,56 @@ import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { DualPrice, shouldShowLastPriceLabel } from './DualPrice';
 
+describe('«Последняя цена» — оформление', () => {
+  it('использует зелёный акцент, полужирный шрифт и свечение во всех вариантах', () => {
+    const variants = [
+      { size: 'card' as const, prices: ['1000', '1000'] },
+      { size: 'card' as const, prices: ['1000', '1200'] },
+      { size: 'pdp' as const, prices: ['1000', '1200'] },
+      { size: 'inline' as const, prices: ['1000', '1200'] },
+    ];
+    for (const { size, prices } of variants) {
+      const { unmount } = render(
+        <DualPrice
+          cashPrice={prices[0]}
+          nonCashPrice={prices[1]}
+          size={size}
+          showLastPriceLabel
+        />
+      );
+      const label = screen.getByText('Последняя цена');
+      expect(label.className).toContain('text-green-700');
+      expect(label.className).toContain('font-semibold');
+      expect(label.className).toContain('text-[13px]');
+      expect(label.className).toContain('sm:text-sm');
+      expect(label.className).toContain('text-shadow');
+      expect(label.className).not.toContain('text-foreground-muted');
+      unmount();
+    }
+  });
+
+  it('не показывает надпись при null и undefined, даже со свечением-стилем', () => {
+    const { rerender } = render(
+      <DualPrice
+        cashPrice="1000"
+        nonCashPrice="1000"
+        size="card"
+        showLastPriceLabel={shouldShowLastPriceLabel(null)}
+      />
+    );
+    expect(screen.queryByText('Последняя цена')).toBeNull();
+    rerender(
+      <DualPrice
+        cashPrice="1000"
+        nonCashPrice="1000"
+        size="card"
+        showLastPriceLabel={shouldShowLastPriceLabel(undefined)}
+      />
+    );
+    expect(screen.queryByText('Последняя цена')).toBeNull();
+  });
+});
+
 describe('shouldShowLastPriceLabel', () => {
   it('shows label only for explicit zero stock', () => {
     expect(shouldShowLastPriceLabel(0)).toBe(true);

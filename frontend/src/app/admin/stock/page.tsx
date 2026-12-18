@@ -14,6 +14,7 @@ import {
   type StockStoreSummary,
 } from '@/lib/api/services/adminStock.service';
 import { updateAdminStock, type AdminStockItem } from '@/lib/api/services/adminProducts.service';
+import { filterVisibleStockRows } from '@/lib/stock/stockRowVisibility';
 
 type Step = 'stores' | 'categories' | 'products';
 
@@ -72,9 +73,12 @@ export default function AdminStockPage() {
     updateStockMutation.mutate({ id, payload: { quantity: num } });
   };
 
-  const items: AdminStockItem[] = productsData?.results ?? [];
+  // Строки с quantity = 0 скрыты из списка; записи в БД остаются (см. stockRowVisibility).
+  // pageSize считаем по сырому ответу: иначе пагинация сломается после фильтрации.
+  const rawItems: AdminStockItem[] = productsData?.results ?? [];
+  const items = filterVisibleStockRows(rawItems);
   const total = productsData?.count ?? 0;
-  const pageSize = items.length > 0 ? items.length : 50;
+  const pageSize = rawItems.length > 0 ? rawItems.length : 50;
   const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
 
   const goStores = () => {
@@ -220,7 +224,11 @@ export default function AdminStockPage() {
               <Loading />
             </div>
           ) : items.length === 0 ? (
-            <div className="p-4 text-sm text-zinc-500">Товары не найдены.</div>
+            <div className="p-4 text-sm text-zinc-500">
+              {rawItems.length === 0
+                ? 'Товары не найдены.'
+                : 'На этой странице нет позиций с остатком.'}
+            </div>
           ) : (
             <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
               <table className="w-full min-w-[640px] text-sm">
