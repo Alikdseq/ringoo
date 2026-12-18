@@ -167,8 +167,163 @@ class TestProductDetailSerializer(TestCase):
         data = ProductDetailSerializer(product).data
         self.assertIn("stock", data)
         self.assertIsInstance(data["stock"], list)
+        self.assertIn("available_quantity_total", data)
+        self.assertEqual(data["available_quantity_total"], 0)
         self.assertIn("is_in_user_cart", data)
         self.assertFalse(data["is_in_user_cart"])
+
+
+class TestAvailableQuantityTotalListDetailParity(TestCase):
+    """Канонический available_quantity_total одинаков в list и detail."""
+
+    def setUp(self):
+        from django.db.models import Prefetch
+
+        from apps.stores.models import Stock, Store
+        from integrations.onec.orders import INTERNAL_WAREHOUSE_SLUG
+
+        self._Stock = Stock
+        self._Prefetch = Prefetch
+        self.category = Category.objects.create(title="Кат", slug="parity-cat")
+        self.product = Product.objects.create(
+            title="Parity Product",
+            slug="parity-product",
+            price=Decimal("100.00"),
+            category=self.category,
+            is_active=True,
+        )
+        self.retail = Store.objects.create(
+            name="Retail",
+            slug="parity-retail",
+            address="a",
+            city="c",
+            is_active=True,
+            is_warehouse=False,
+        )
+        self.tech = Store.objects.create(
+            name="Tech",
+            slug=INTERNAL_WAREHOUSE_SLUG,
+            address="w",
+            city="c",
+            is_active=True,
+            is_warehouse=True,
+        )
+        self.extra_wh = Store.objects.create(
+            name="Extra WH",
+            slug="parity-extra-wh",
+            address="e",
+            city="c",
+            is_active=True,
+            is_warehouse=True,
+        )
+        self.inactive = Store.objects.create(
+            name="Inactive",
+            slug="parity-inactive",
+            address="i",
+            city="c",
+            is_active=False,
+            is_warehouse=False,
+        )
+
+    def _stock(self, store, quantity, reserved=0):
+        return self._Stock.objects.create(
+            product=self.product,
+            store=store,
+            quantity=quantity,
+            reserved_quantity=reserved,
+        )
+
+    def _serialize_pair(self):
+        """Как в API: prefetch stock_items только по активным магазинам."""
+        qs = Product.objects.filter(pk=self.product.pk).prefetch_related(
+            self._Prefetch(
+                "stock_items",
+                queryset=self._Stock.objects.filter(store__is_active=True).select_related(
+                    "store"
+                ),
+            )
+        )
+        obj = qs.get()
+        list_data = ProductListSerializer(obj).data
+        detail_data = ProductDetailSerializer(obj).data
+        return list_data, detail_data
+
+    def test_retail_only_parity(self):
+        self._stock(self.retail, 7)
+        list_data, detail_data = self._serialize_pair()
+        self.assertEqual(list_data["available_quantity_total"], 7)
+        self.assertEqual(detail_data["available_quantity_total"], 7)
+        self.assertEqual(detail_data["availability_status"], "in_stock")
+        self.assertEqual(len(detail_data["stock"]), 1)
+        self.assertEqual(detail_data["internal_warehouse_available"], 0)
+
+    def test_tech_sklad_only_parity(self):
+        self._stock(self.tech, 4)
+        list_data, detail_data = self._serialize_pair()
+        self.assertEqual(list_data["available_quantity_total"], 4)
+        self.assertEqual(detail_data["available_quantity_total"], 4)
+        self.assertEqual(detail_data["availability_status"], "in_stock")
+        self.assertEqual(detail_data["stock"], [])
+        self.assertEqual(detail_data["internal_warehouse_available"], 4)
+
+    def test_retail_plus_tech_parity_no_double_count(self):
+        self._stock(self.retail, 3)
+        self._stock(self.tech, 5)
+        list_data, detail_data = self._serialize_pair()
+        self.assertEqual(list_data["available_quantity_total"], 8)
+        self.assertEqual(detail_data["available_quantity_total"], 8)
+        self.assertEqual(detail_data["internal_warehouse_available"], 5)
+        store_ids = {r["store"] for r in detail_data["stock"]}
+        self.assertIn(str(self.retail.id), store_ids)
+        self.assertNotIn(str(self.tech.id), store_ids)
+        # total != retail_only + tech counted twice
+        self.assertNotEqual(detail_data["available_quantity_total"], 3 + 5 + 5)
+
+    def test_extra_active_warehouse_included_in_total(self):
+        self._stock(self.retail, 2)
+        self._stock(self.tech, 3)
+        self._stock(self.extra_wh, 6)
+        list_data, detail_data = self._serialize_pair()
+        self.assertEqual(list_data["available_quantity_total"], 11)
+        self.assertEqual(detail_data["available_quantity_total"], 11)
+        self.assertEqual(detail_data["internal_warehouse_available"], 3)
+        store_ids = {r["store"] for r in detail_data["stock"]}
+        self.assertNotIn(str(self.extra_wh.id), store_ids)
+        self.assertNotIn(str(self.tech.id), store_ids)
+
+    def test_inactive_store_excluded(self):
+        self._stock(self.retail, 2)
+        self._stock(self.inactive, 9)
+        list_data, detail_data = self._serialize_pair()
+        self.assertEqual(list_data["available_quantity_total"], 2)
+        self.assertEqual(detail_data["available_quantity_total"], 2)
+
+    def test_fully_reserved_is_zero_and_out_of_stock(self):
+        self._stock(self.retail, 5, reserved=5)
+        self._stock(self.tech, 5, reserved=5)
+        list_data, detail_data = self._serialize_pair()
+        self.assertEqual(list_data["available_quantity_total"], 0)
+        self.assertEqual(detail_data["available_quantity_total"], 0)
+        self.assertEqual(detail_data["availability_status"], "out_of_stock")
+        self.assertEqual(detail_data["stock"], [])
+        self.assertEqual(detail_data["internal_warehouse_available"], 0)
+
+    def test_availability_status_follows_canonical_total(self):
+        list_data, detail_data = self._serialize_pair()
+        self.assertEqual(list_data["available_quantity_total"], 0)
+        self.assertEqual(detail_data["available_quantity_total"], 0)
+        self.assertEqual(list_data["availability_status"], "out_of_stock")
+        self.assertEqual(detail_data["availability_status"], "out_of_stock")
+
+        self._stock(self.extra_wh, 1)
+        list_data, detail_data = self._serialize_pair()
+        self.assertEqual(list_data["available_quantity_total"], 1)
+        self.assertEqual(detail_data["available_quantity_total"], 1)
+        self.assertEqual(list_data["availability_status"], "in_stock")
+        self.assertEqual(detail_data["availability_status"], "in_stock")
+        # presentation: extra warehouse not in stock[] / not in internal
+        self.assertEqual(detail_data["stock"], [])
+        self.assertEqual(detail_data["internal_warehouse_available"], 0)
 
 
 # --- API tests (1.2.6, 1.2.7) ---
@@ -371,12 +526,14 @@ class TestProductListCaching(TestCase):
     def test_list_invalidated_on_product_save(self):
         url = reverse("api_v1:products:product-list")
         self.client.get(url)
-        Product.objects.create(
-            title="Новый товар",
-            slug="new-product",
-            price=Decimal("200.00"),
-            category=self.cat,
-        )
+        # Кэш инвалидируется после commit (TestCase эмулирует его через on_commit-хуки).
+        with self.captureOnCommitCallbacks(execute=True):
+            Product.objects.create(
+                title="Новый товар",
+                slug="new-product",
+                price=Decimal("200.00"),
+                category=self.cat,
+            )
         response = self.client.get(url)
         results = response.json().get("results", [])
         slugs = [p["slug"] for p in results]
@@ -423,7 +580,8 @@ class TestCategoryListCaching(TestCase):
     def test_category_list_invalidated_on_category_save(self):
         url = reverse("api_v1:products:category-list")
         self.client.get(url)
-        Category.objects.create(title="Кат2", slug="cat2")
+        with self.captureOnCommitCallbacks(execute=True):
+            Category.objects.create(title="Кат2", slug="cat2")
         response = self.client.get(url)
         data = response.json()
         results = data["results"] if "results" in data else data

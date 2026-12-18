@@ -3,13 +3,13 @@
 """
 
 from django.db.models import Avg, Count
-from django.db.models.signals import post_delete, post_save
 
 from .models import Review
 
 
 def _recalculate_product_rating(product_id):
     """Пересчитать rating и reviews_count у товара по одобренным отзывам."""
+    from apps.products.cache_utils import SCOPE_PRODUCTS, invalidate_catalog
     from apps.products.models import Product
 
     agg = Review.objects.filter(
@@ -21,10 +21,12 @@ def _recalculate_product_rating(product_id):
     )
     avg = agg["avg_rating"]
     count = agg["count"] or 0
-    Product.objects.filter(pk=product_id).update(
+    updated = Product.objects.filter(pk=product_id).update(
         rating=round(avg, 2) if avg is not None else 0.0,
         reviews_count=count,
     )
+    if updated:
+        invalidate_catalog({SCOPE_PRODUCTS}, reason="product_rating_recalculated")
 
 
 def on_review_saved(sender, instance, **kwargs):

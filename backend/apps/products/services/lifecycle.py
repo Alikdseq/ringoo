@@ -47,13 +47,45 @@ def product_hard_delete_blocked(product) -> tuple[bool, str]:
     return False, ""
 
 
+def manual_active_state_fields(is_active: bool) -> dict:
+    """
+    Поля ручного включения/выключения Product или Category.
+    Ручное выключение помечается `manual` (ночная синхронизация его не отменяет),
+    ручное включение снимает источник отключения.
+    Подходит и для QuerySet.update(**fields).
+    """
+    from django.utils import timezone
+
+    from apps.products.models import DEACTIVATION_SOURCE_MANUAL, DEACTIVATION_SOURCE_NONE
+
+    if is_active:
+        return {
+            "is_active": True,
+            "deactivation_source": DEACTIVATION_SOURCE_NONE,
+            "deactivated_at": None,
+        }
+    return {
+        "is_active": False,
+        "deactivation_source": DEACTIVATION_SOURCE_MANUAL,
+        "deactivated_at": timezone.now(),
+    }
+
+
+def apply_manual_active_state(obj, is_active: bool) -> list[str]:
+    """Проставить поля ручного is_active на экземпляре; вернуть имена полей для update_fields."""
+    fields = manual_active_state_fields(is_active)
+    for name, value in fields.items():
+        setattr(obj, name, value)
+    return list(fields)
+
+
 @transaction.atomic
 def archive_product(product) -> ProductDeleteDecision:
     """Деактивировать товар, сохранив Stock / резервы / историю."""
     pid = str(product.pk)
     if product.is_active:
-        product.is_active = False
-        product.save(update_fields=["is_active", "updated_at"])
+        fields = apply_manual_active_state(product, False)
+        product.save(update_fields=[*fields, "updated_at"])
         return ProductDeleteDecision(
             action="deactivated",
             product_id=pid,

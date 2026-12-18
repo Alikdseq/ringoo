@@ -25,7 +25,10 @@ import { recordRecentlyViewedProduct } from '@/lib/recently-viewed-products';
 import { useUiMode } from '@/lib/providers/UiModeProvider';
 import { addToCartButtonLabel } from '@/lib/ui-mode/copy';
 import { resolveProductDisplayPrice } from '@/lib/product-pricing';
-import { DualPrice } from '@/components/features/products/DualPrice';
+import {
+  DualPrice,
+  shouldShowLastPriceLabel,
+} from '@/components/features/products/DualPrice';
 import { mergeColorGroups } from '@/lib/product-colors';
 import { ProductColorPicker } from '@/components/features/products/ProductColorPicker';
 import { PageContainer } from '@/components/layout/PageContainer';
@@ -234,6 +237,9 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
                   nonCashPrice={displayPrice.non_cash_price}
                   size="pdp"
                   align="right"
+                  showLastPriceLabel={shouldShowLastPriceLabel(
+                    product.available_quantity_total
+                  )}
                 />
 
                 <Ringik

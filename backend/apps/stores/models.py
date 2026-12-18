@@ -13,6 +13,13 @@ from .utils import generate_unique_manager_slug, generate_unique_store_slug
 from .working_hours import daily_working_hours
 
 
+def _invalidate_catalog_availability(reason: str) -> None:
+    """QuerySet.update резерва не вызывает сигналы Stock — наличие в каталоге инвалидируется явно."""
+    from apps.products.cache_utils import SCOPE_PRODUCTS, invalidate_catalog
+
+    invalidate_catalog({SCOPE_PRODUCTS}, reason=reason)
+
+
 def store_image_upload_to(instance, filename):
     return f"stores/{timezone.now():%Y/%m}/{filename}"
 
@@ -463,6 +470,8 @@ class Stock(models.Model):
             reserved_quantity=F("reserved_quantity") + int(amount),
             updated_at=timezone.now(),
         )
+        if updated:
+            _invalidate_catalog_availability("stock_reserve_series")
         return updated == 1
 
     @classmethod
@@ -483,6 +492,8 @@ class Stock(models.Model):
             reserved_quantity=F("reserved_quantity") - take,
             updated_at=timezone.now(),
         )
+        if updated:
+            _invalidate_catalog_availability("stock_release_series")
         return updated == 1
 
     @classmethod
@@ -513,6 +524,7 @@ class Stock(models.Model):
             remaining -= take
         if remaining > 0:
             return False
+        applied = 0
         for pk, take in plan:
             updated = cls.objects.filter(
                 pk=pk,
@@ -522,8 +534,11 @@ class Stock(models.Model):
                 updated_at=timezone.now(),
             )
             if updated != 1:
-                return False
-        return True
+                break
+            applied += 1
+        if applied:
+            _invalidate_catalog_availability("stock_reserve")
+        return applied == len(plan)
 
     @classmethod
     def release_at_store(cls, product_id, store_id, amount):
@@ -557,6 +572,8 @@ class Stock(models.Model):
             )
             if updated == 1:
                 remaining -= take
+        if remaining < need:
+            _invalidate_catalog_availability("stock_release_at_store")
         return remaining == 0
 
     @classmethod
@@ -584,6 +601,7 @@ class Stock(models.Model):
             remaining -= take
         if remaining > 0:
             return False
+        applied = 0
         for pk, take in plan:
             updated = cls.objects.filter(
                 pk=pk,
@@ -593,8 +611,11 @@ class Stock(models.Model):
                 updated_at=timezone.now(),
             )
             if updated != 1:
-                return False
-        return True
+                break
+            applied += 1
+        if applied:
+            _invalidate_catalog_availability("stock_reserve_for_delivery")
+        return applied == len(plan)
 
     def release(self, amount):
         """Освобождение резерва."""
@@ -635,6 +656,8 @@ class Stock(models.Model):
             )
             if updated == 1:
                 remaining -= take
+        if remaining < need:
+            _invalidate_catalog_availability("stock_release_for_delivery")
         return remaining == 0
 
 

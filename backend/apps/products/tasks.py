@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 
-from django.conf import settings
 
 from config.optional_task import shared_task
 
@@ -54,6 +53,17 @@ def scheduled_onec_catalog_sync_task():
     from integrations.onec.catalog_sync import run_scheduled_catalog_sync
 
     return run_scheduled_catalog_sync()
+
+
+@shared_task(bind=True)
+def scheduled_onec_categories_sync_task(self):
+    """
+    Beat (03:00 Europe/Moscow): ежедневная синхронизация категорий (папок) из 1С.
+    Отдельная от почасовой синхронизации остатков задача.
+    """
+    from integrations.onec.categories_sync import run_daily_categories_sync
+
+    return run_daily_categories_sync(celery_task_id=getattr(self.request, "id", "") or "")
 
 
 @shared_task

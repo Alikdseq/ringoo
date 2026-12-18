@@ -105,12 +105,10 @@ SAMSUNG_SLUGS = ("samsung", "samsung-2")
 
 
 def _visible_products_qs():
+    from apps.products.category_tree import visible_products_q
     from apps.products.models import Product
 
-    return Product.objects.filter(
-        is_active=True,
-        category__is_active=True,
-    ).select_related("category")
+    return Product.objects.filter(visible_products_q()).select_related("category")
 
 
 def _category_matches(category, *, title_markers: tuple[str, ...] = (), slug_hints: tuple[str, ...] = ()) -> bool:
@@ -290,10 +288,12 @@ def analytics_sufficient(*, window: timedelta, min_events: int, min_products: in
 
 
 def _score_products(*, window: timedelta, weights: dict[str, int], limit: int) -> list[UUID]:
+    from apps.products.category_tree import visible_products_q
+
     since = timezone.now() - window
     rows = (
         _scoring_events_qs(since=since)
-        .filter(product__is_active=True, product__category__is_active=True)
+        .filter(visible_products_q(prefix="product__"))
         .values("product_id", "event_type")
         .annotate(c=Count("id"))
     )

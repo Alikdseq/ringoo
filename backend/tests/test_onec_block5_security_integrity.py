@@ -229,13 +229,16 @@ class TestOnec012StockListViewAccess(Block5FixturesMixin, TestCase):
         row = r.json()["results"][0]
         self.assertNotIn("reserved_quantity", row)
 
-    def test_warehouse_store_stock_public(self):
+    def test_warehouse_store_stock_hidden_from_public(self):
+        # Внутренний склад (is_warehouse) скрыт из публичных endpoint'ов магазинов;
+        # его остаток учитывается только в агрегированном наличии товара.
         r = self.client.get(f"/api/v1/stores/{self.warehouse.pk}/stock/")
-        self.assertEqual(r.status_code, 200)
-        rows = r.json()["results"]
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["quantity"], 7)
-        self.assertEqual(rows[0]["available_quantity"], 7)
+        self.assertEqual(r.status_code, 404)
+        self.client.force_authenticate(user=self.staff)
+        admin = self.client.get(f"/api/v1/admin/stores/stock/?store={self.warehouse.pk}")
+        self.assertEqual(admin.status_code, 200)
+        admin_rows = admin.json().get("results", admin.json())
+        self.assertEqual([row["quantity"] for row in admin_rows], [7])
 
     def test_inactive_store_returns_404(self):
         r = self.client.get(f"/api/v1/stores/{self.inactive_store.pk}/stock/")

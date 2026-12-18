@@ -16,6 +16,7 @@ from django.utils.text import slugify
 
 from apps.products.models import Category, Product, ProductColor, ProductImage
 from apps.products.services.image_pipeline import bytes_to_webp_on_white
+from apps.products.services.lifecycle import manual_active_state_fields
 from apps.products.utils import slugify_product_title, unique_product_slug
 
 ALLOWED_CATEGORY_SLUGS = frozenset(
@@ -314,7 +315,7 @@ def run_bulk_import(
                     "old_price": old_price,
                     "description": desc,
                     "short_description": "",
-                    "is_active": True,
+                    **manual_active_state_fields(True),
                 },
             )
             if was_created:

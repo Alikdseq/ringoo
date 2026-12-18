@@ -14,8 +14,6 @@ export type ProductDetailServerFetch =
   | { state: 'not_found' }
   | { state: 'unavailable'; httpStatus: number | null };
 
-const SERVER_REVALIDATE = 300;
-
 export interface CategoryListParams {
   /** Только главные разделы витрины (флаг на узлах 1С) */
   main?: boolean;
@@ -126,10 +124,14 @@ const EMPTY_PRODUCTS: PaginatedResponse<Product> = {
   results: [],
 };
 
+/**
+ * Каталог (категории, бренды) кэширует Django/Redis с инвалидацией по версиям;
+ * отдельный Data Cache Next.js с ней не связан и отдавал бы устаревшее дерево.
+ */
 async function fetchServerJson<T>(
   url: string,
   fallback: T,
-  init: ServerFetchInit = { next: { revalidate: SERVER_REVALIDATE } }
+  init: ServerFetchInit = { cache: 'no-store' }
 ): Promise<T> {
   return fetchInternalJson(url, fallback, init);
 }

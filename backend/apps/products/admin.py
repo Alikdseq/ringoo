@@ -22,7 +22,14 @@ class CategoryAdmin(admin.ModelAdmin):
     search_fields = ("title", "slug", "onec_code")
     list_filter = ("is_active", "parent")
     prepopulated_fields = {"slug": ("title",)}
-    readonly_fields = ("id", "onec_code", "created_at", "updated_at")
+    readonly_fields = (
+        "id",
+        "onec_code",
+        "deactivation_source",
+        "deactivated_at",
+        "created_at",
+        "updated_at",
+    )
     list_editable = ("is_active", "sort_order")
 
     def get_readonly_fields(self, request, obj=None):
@@ -48,7 +55,16 @@ class CategoryAdmin(admin.ModelAdmin):
                 obj.slug = original.slug
                 obj.parent_id = original.parent_id
                 obj.onec_code = original.onec_code
+        _apply_manual_is_active_change(obj, form, change)
         super().save_model(request, obj, form, change)
+
+
+def _apply_manual_is_active_change(obj, form, change) -> None:
+    """Ручная смена is_active (форма или list_editable) фиксирует источник отключения."""
+    if change and "is_active" in getattr(form, "changed_data", ()):
+        from apps.products.services.lifecycle import apply_manual_active_state
+
+        apply_manual_active_state(obj, obj.is_active)
 
 
 class ProductColorInline(admin.TabularInline):
@@ -89,7 +105,14 @@ class ProductAdmin(admin.ModelAdmin):
     search_fields = ("title", "slug", "sku", "brand", "onec_code")
     list_filter = ("is_active", "is_serial", "is_featured", "category")
     prepopulated_fields = {"slug": ("title",)}
-    readonly_fields = ("id", "created_at", "updated_at", "is_serial")
+    readonly_fields = (
+        "id",
+        "created_at",
+        "updated_at",
+        "is_serial",
+        "deactivation_source",
+        "deactivated_at",
+    )
     inlines = [ProductColorInline, ProductImageInline, ProductSpecInline]
 
     def get_search_results(self, request, queryset, search_term):
@@ -143,6 +166,7 @@ class ProductAdmin(admin.ModelAdmin):
                         obj.category_id = original.category_id
                     else:
                         setattr(obj, field, getattr(original, field))
+        _apply_manual_is_active_change(obj, form, change)
         super().save_model(request, obj, form, change)
 
     def has_delete_permission(self, request, obj=None):

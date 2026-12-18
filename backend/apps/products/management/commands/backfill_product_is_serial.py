@@ -11,6 +11,7 @@ from __future__ import annotations
 from django.core.management.base import BaseCommand
 from django.db.models import Count, Q
 
+from apps.products.cache_utils import SCOPE_PRODUCTS, invalidate_catalog
 from apps.products.models import Product
 from apps.stores.models import Stock
 
@@ -71,6 +72,10 @@ class Command(BaseCommand):
         if apply and latch_count:
             updated = to_latch.update(is_serial=True)
             self.stdout.write(self.style.SUCCESS(f"APPLY latched is_serial=True: {updated}"))
+            if updated:
+                invalidation = invalidate_catalog({SCOPE_PRODUCTS}, reason="backfill_product_is_serial")
+                if not invalidation.ok:
+                    self.stdout.write(self.style.ERROR(f"Кэш каталога не сброшен: {invalidation.error}"))
         elif apply:
             self.stdout.write("APPLY: nothing to latch")
         else:

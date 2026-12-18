@@ -13,6 +13,7 @@ from __future__ import annotations
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from apps.products.cache_utils import SCOPE_CATEGORIES, invalidate_catalog
 from apps.products.catalog_mains import MAIN_SECTION_SPECS, MainSectionSpec
 from apps.products.models import Category
 
@@ -199,5 +200,8 @@ class Command(BaseCommand):
                     is_catalog_main=True,
                     catalog_main_sort=row["sort"],
                 )
+            invalidation = invalidate_catalog({SCOPE_CATEGORIES}, reason="configure_catalog_mains")
 
+        if not invalidation.ok:
+            self.stdout.write(self.style.ERROR(f"Кэш категорий не сброшен: {invalidation.error}"))
         self.stdout.write(self.style.SUCCESS("Главные разделы обновлены."))

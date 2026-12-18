@@ -21,6 +21,16 @@ def product_image_upload_to(instance, filename):
     return "products/{:%Y/%m}/{}{}".format(now, uuid.uuid4().hex, safe_ext)
 
 
+DEACTIVATION_SOURCE_NONE = ""
+DEACTIVATION_SOURCE_MANUAL = "manual"
+DEACTIVATION_SOURCE_ONEC_DAILY_CATEGORIES = "onec_daily_categories"
+DEACTIVATION_SOURCE_CHOICES = [
+    (DEACTIVATION_SOURCE_NONE, "—"),
+    (DEACTIVATION_SOURCE_MANUAL, "Вручную"),
+    (DEACTIVATION_SOURCE_ONEC_DAILY_CATEGORIES, "Ежедневная синхронизация категорий 1С"),
+]
+
+
 class Category(models.Model):
     """Категория товаров (древовидная через parent)."""
 
@@ -57,6 +67,19 @@ class Category(models.Model):
     )
     sort_order = models.IntegerField(default=0, verbose_name="Порядок сортировки")
     is_active = models.BooleanField(default=True, verbose_name="Активна")
+    deactivation_source = models.CharField(
+        max_length=32,
+        choices=DEACTIVATION_SOURCE_CHOICES,
+        blank=True,
+        default=DEACTIVATION_SOURCE_NONE,
+        db_index=True,
+        verbose_name="Источник деактивации",
+    )
+    deactivated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Дата деактивации",
+    )
     is_catalog_main = models.BooleanField(
         default=False,
         db_index=True,
@@ -177,6 +200,19 @@ class Product(models.Model):
     rating = models.FloatField(default=0.0, verbose_name="Рейтинг")
     reviews_count = models.IntegerField(default=0, verbose_name="Количество отзывов")
     is_active = models.BooleanField(default=True, verbose_name="Активен")
+    deactivation_source = models.CharField(
+        max_length=32,
+        choices=DEACTIVATION_SOURCE_CHOICES,
+        blank=True,
+        default=DEACTIVATION_SOURCE_NONE,
+        db_index=True,
+        verbose_name="Источник деактивации",
+    )
+    deactivated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Дата деактивации",
+    )
     is_serial = models.BooleanField(
         default=False,
         db_index=True,

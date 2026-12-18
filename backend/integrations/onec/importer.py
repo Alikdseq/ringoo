@@ -20,6 +20,7 @@ from typing import Any
 from django.db import transaction
 from django.utils.text import slugify
 
+from apps.products.cache_utils import SCOPE_CATEGORIES, SCOPE_PRODUCTS, invalidate_catalog
 from apps.products.models import Category, Product
 from apps.products.utils import unique_product_slug
 from apps.stores.models import Stock, Store
@@ -1126,6 +1127,103 @@ def _collect_apply_blockers(
     return uniq
 
 
+def _plan_present_series_store_zeros(
+    stock_actions: list[StockAction],
+    *,
+    seen_keys: set[tuple[str, str, str]],
+    store_by_wid: dict[str, Store],
+    products_by_onec: dict[str, Product],
+) -> list[StockAction]:
+    """
+    Серия, которая есть в выгрузке, но на подтверждённом складе её строки нет.
+
+    Старый остаток этой же серии (товар + склад + seriesID) становится 0.
+    Серии, которых в выгрузке нет вообще, не обнуляются.
+    Это обычный upsert абсолютного нуля, не фаза stocks_to_zero.
+    """
+    present: set[tuple[str, str]] = set()
+    for action in stock_actions:
+        if action.action != "upsert":
+            continue
+        product = products_by_onec.get((action.onec_code or "").strip())
+        if product is None:
+            continue
+        present.add((str(product.pk), (action.series_id or "").strip()))
+    if not present or not store_by_wid:
+        return []
+
+    product_ids = {product_id for product_id, _series in present}
+    rows = (
+        Stock.objects.filter(
+            product_id__in=product_ids,
+            store_id__in=[store.pk for store in store_by_wid.values()],
+            quantity__gt=0,
+        )
+        .select_related("product", "store")
+    )
+    zeros: list[StockAction] = []
+    for row in rows.iterator():
+        series_id = (row.onec_series_id or "").strip()
+        if (str(row.product_id), series_id) not in present:
+            continue
+        key = (str(row.product_id), str(row.store_id), series_id)
+        if key in seen_keys:
+            continue
+        sklad_id = (row.store.onec_warehouse_id or "").strip()
+        if not sklad_id:
+            continue
+        zeros.append(
+            StockAction(
+                onec_code=row.product.onec_code or "",
+                sklad=row.store.onec_warehouse_name or row.store.name,
+                sklad_id=sklad_id,
+                quantity="0",
+                quantity_status="explicit_zero",
+                action="upsert",
+                notes="Серия есть в выгрузке на другом складе — здесь остаток этой серии 0",
+                series=row.onec_series_name or "",
+                series_id=series_id,
+                site_product_id=str(row.product_id),
+                site_store_id=str(row.store_id),
+            )
+        )
+    return zeros
+
+
+def missing_confirmed_warehouses_in_plan(
+    warehouses: list[dict[str, Any]] | None,
+) -> list[str]:
+    """warehouseId из CONFIRMED_WAREHOUSE_IDS, которых нет ни в одной строке выгрузки."""
+    seen = {
+        (row.get("sklad_id") or "").strip()
+        for row in (warehouses or [])
+        if (row.get("sklad_id") or "").strip()
+    }
+    return sorted(CONFIRMED_WAREHOUSE_IDS - seen)
+
+
+def full_snapshot_completeness_block_reason(plan: CatalogImportPlan) -> str | None:
+    """
+    None — выгрузку можно считать полным снимком для авто-APPLY.
+
+    В HTTP-контракте 1С нет отдельного флага full snapshot: только GET folders/products.
+    Достоверные признаки: успешный разбор, нет blockers, есть папки и товары,
+    и в выгрузке есть хотя бы одна строка по каждому из 9 подтверждённых складов.
+    HTTP 200 сам по себе полноту не подтверждает.
+    """
+    if normalize_snapshot_policy(plan.snapshot_policy) != SnapshotPolicy.FULL_SNAPSHOT.value:
+        return "snapshot_policy"
+    if plan.apply_blockers or not plan.apply_allowed:
+        return "blockers"
+    if int(plan.folder_count or 0) <= 0:
+        return "empty_folders"
+    if int(plan.unique_product_count or 0) <= 0 and int(plan.product_row_count or 0) <= 0:
+        return "empty_products"
+    if missing_confirmed_warehouses_in_plan(plan.warehouses):
+        return "incomplete_warehouses"
+    return None
+
+
 def _plan_stocks_to_zero(
     *,
     seen_keys: set[tuple[str, str, str]],
@@ -1133,7 +1231,7 @@ def _plan_stocks_to_zero(
 ) -> list[StockAction]:
     """
     Позиции Stock на подтверждённых складах, которых нет в полном снимке.
-    Карточки Product не трогаем.
+    Ключ: товар + склад + series_id. Карточки Product не трогаем.
     """
     if not store_by_wid:
         return []
@@ -1226,7 +1324,19 @@ def plan_from_parsed(
         st.site_store_id = str(store.pk)
         seen_keys.add((str(product.pk), str(store.pk), (st.series_id or "").strip()))
 
-    # present_only: отсутствие в XML ≠ ноль. Zero-фаза только для full_snapshot.
+    # Серия, встретившаяся в файле, на остальных подтверждённых складах становится 0.
+    # Серии, которых в файле нет, present_only не обнуляет.
+    if policy == SnapshotPolicy.PRESENT_ONLY.value:
+        stock_actions.extend(
+            _plan_present_series_store_zeros(
+                stock_actions,
+                seen_keys=seen_keys,
+                store_by_wid=store_by_wid,
+                products_by_onec=products_by_onec,
+            )
+        )
+
+    # present_only: отсутствие товара в XML ≠ ноль. Zero-фаза только для full_snapshot.
     stocks_to_zero: list[StockAction] = []
     if policy == SnapshotPolicy.FULL_SNAPSHOT.value and not apply_blockers:
         stocks_to_zero = _plan_stocks_to_zero(seen_keys=seen_keys, store_by_wid=store_by_wid)
@@ -1236,6 +1346,7 @@ def plan_from_parsed(
     partitioned = partition_issues(all_issues)
     issue_counts = build_issue_counts(partitioned)
     series_stock_rows = sum(1 for a in stock_actions if a.action == "upsert" and (a.series_id or "").strip())
+    missing_wh = missing_confirmed_warehouses_in_plan(warehouses)
     summary = {
         # Planned (ожидаемые действия плана; для APPLY фактические — из apply_result)
         "snapshot_policy": policy,
@@ -1264,10 +1375,13 @@ def plan_from_parsed(
         "series_rows": issue_counts["series_rows"],
         "missing_category_products": sum(1 for i in all_issues if i.get("type") == "product_missing_category"),
         "skipped_stocks_missing_category": skipped_stocks_missing_category,
+        "confirmed_warehouses_expected": len(CONFIRMED_WAREHOUSE_IDS),
+        "confirmed_warehouses_seen": len(CONFIRMED_WAREHOUSE_IDS) - len(missing_wh),
+        "missing_confirmed_warehouses": missing_wh,
+        "anomalies_count": 0,
         **issue_counts,
     }
-
-    return CatalogImportPlan(
+    plan = CatalogImportPlan(
         mode=mode.value,
         generated_at=_now_iso(),
         run_id=str(uuid.uuid4()),
@@ -1286,6 +1400,13 @@ def plan_from_parsed(
         apply_blockers=apply_blockers,
         summary=summary,
     )
+    completeness_reason = full_snapshot_completeness_block_reason(plan)
+    plan.summary = {
+        **summary,
+        "full_snapshot_complete": completeness_reason is None,
+        "full_snapshot_block_reason": completeness_reason,
+    }
+    return plan
 
 
 def plan_catalog_import(
@@ -1630,14 +1751,27 @@ def _apply_catalog_import_plan(
         stock_skipped_idempotent += zr["skipped_idempotent"]
 
     # Sticky-лаatching и для skip-карточек: любой seriesID в upsert → is_serial=True.
+    serial_latched = 0
     if serial_codes_from_plan:
-        Product.objects.filter(
+        serial_latched = Product.objects.filter(
             onec_code__in=serial_codes_from_plan,
             is_serial=False,
         ).update(is_serial=True)
 
+    # bulk_create/bulk_update остатков и QuerySet.update не вызывают сигналы — области
+    # указываются явно; выполнится один раз после commit этой транзакции.
+    cache_scopes: set[str] = set()
+    if created_products or updated_products or stock_upserts or stock_zeros or serial_latched:
+        cache_scopes.add(SCOPE_PRODUCTS)
+    if code_to_category:
+        cache_scopes.add(SCOPE_CATEGORIES)
+    cache_invalidation = (
+        invalidate_catalog(cache_scopes, reason="onec_catalog_apply", run_id=run_id) if cache_scopes else None
+    )
+
     reserved_over = diagnose_reserved_over_quantity()
     return {
+        "_cache_invalidation": cache_invalidation,
         "categories": len(code_to_category),
         "products_created": created_products,
         "products_updated": updated_products,

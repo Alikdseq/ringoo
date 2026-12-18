@@ -37,16 +37,19 @@ class BulkSetActiveCacheTests(TestCase):
 
     def test_bulk_deactivate_invalidates_home_collection_cache(self):
         # В test settings default cache — DummyCache; проверяем вызов invalidate, не ключи.
+        # Инвалидация выполняется после commit (on_commit) — до него кэш не трогаем.
         with patch(
             "apps.products.catalog_analytics.invalidate_home_collection_cache"
         ) as mocked:
-            resp = self.client.post(
-                "/api/v1/admin/products/bulk/set-active/",
-                {"product_ids": [str(self.product.pk)], "is_active": False},
-                format="json",
-            )
-            self.assertEqual(resp.status_code, 200, resp.content)
-            self.assertEqual(resp.data["updated"], 1)
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.post(
+                    "/api/v1/admin/products/bulk/set-active/",
+                    {"product_ids": [str(self.product.pk)], "is_active": False},
+                    format="json",
+                )
+                self.assertEqual(resp.status_code, 200, resp.content)
+                self.assertEqual(resp.data["updated"], 1)
+                mocked.assert_not_called()
             mocked.assert_called_once()
 
         self.product.refresh_from_db()
@@ -56,11 +59,12 @@ class BulkSetActiveCacheTests(TestCase):
         with patch(
             "apps.products.catalog_analytics.invalidate_home_collection_cache"
         ) as mocked:
-            resp = self.client.post(
-                "/api/v1/admin/products/bulk/set-active/",
-                {"product_ids": [str(self.product.pk)], "is_active": True},
-                format="json",
-            )
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.post(
+                    "/api/v1/admin/products/bulk/set-active/",
+                    {"product_ids": [str(self.product.pk)], "is_active": True},
+                    format="json",
+                )
             self.assertEqual(resp.status_code, 200, resp.content)
             self.assertEqual(resp.data["updated"], 0)
             mocked.assert_not_called()

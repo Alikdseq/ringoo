@@ -12,9 +12,11 @@ class OneCCatalogSyncLog(models.Model):
     """Один запуск импорта/проверки каталога (dry-run или apply)."""
 
     TYPE_CATALOG = "catalog"
+    TYPE_CATEGORIES = "categories"
     TYPE_PROBE = "probe"
     TYPE_CHOICES = [
         (TYPE_CATALOG, "Каталог (категории/товары/остатки)"),
+        (TYPE_CATEGORIES, "Ежедневная синхронизация категорий 1С"),
         (TYPE_PROBE, "Проверка подключения"),
     ]
 

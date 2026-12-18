@@ -71,11 +71,12 @@ Content-Type: application/json
 
 - `GET /api/v1/products/products/` - Список товаров (с фильтрацией и поиском). Параметры: `category` (slug), `brand`, `model` (ключ линейки из product-models), `min_price`, `max_price`, `search`, `in_stock` (`true`/`1`), `store` (slug магазина — только товары в наличии в этом магазине), `rating_min` (число), `ordering` (`popular`, `price_asc`, `price_desc`, `rating_desc`, `created_at`), `page`, `page_size`. В ответе списка есть поле `created_at` (для бейджей «новинка»). В объекте `colors[]` у товара могут быть `price` и `old_price` (цена варианта цвета; при отсутствии используется базовая цена товара).
 - `GET /api/v1/products/products/product-models/` - Линейки моделей в текущей выборке (те же фильтры, что у списка, **без** `model`). Ответ: `{ "results": [{ "key": "iphone-17-pro-max", "label": "iPhone 17 Pro Max", "count": 12 }] }`.
-- `GET /api/v1/products/products/{slug}/` - Детали товара. `stock[]` — только розничные магазины; отдельно `internal_warehouse_available` (остаток `tech-sklad`, не точка самовывоза). `availability_status` учитывает retail + склад.
+- `GET /api/v1/products/products/{slug}/` - Детали товара. `stock[]` — только розничные магазины; отдельно `internal_warehouse_available` (остаток `tech-sklad`, не точка самовывоза). `available_quantity_total` / `availability_status` — каноническая сумма available по всем активным точкам (включая склады), как в списке каталога.
 - `GET /api/v1/products/products/{product_id}/stock/` - Наличие товара в магазинах (`product_id` — UUID); в ответе также `internal_warehouse_available`
 - `GET /api/v1/products/categories/` - Список категорий 1С (без пагинации; префикс `products/`). Query: `is_active=true|false` (по умолчанию активные), `main=1` (только главные разделы витрины — флаг на существующих узлах 1С), `parent=<uuid|slug>` (прямые дочерние), `roots=1` (parent IS NULL). Поля: `id`, `title`, `slug`, `parent`, `onec_code`, `sort_order`, `is_catalog_main`, `catalog_main_sort`, `children_count`, `products_count`, SEO/image.
 - `GET /api/v1/products/categories/{id_or_slug}/` - Детали категории (UUID или slug)
 - Фильтр товаров `category=<slug>` включает товары во всей ветке 1С (узел + потомки), без перераспределения `Product.category`.
+- Видимость ветки: категория видна на витрине, только если активна она сама и все её предки; товар — только если активен он сам и видна его категория. Неактивный предок (вручную или синхронизацией 1С) скрывает всю ветку в списке/деталях категорий (`is_active=true` и по умолчанию; детали → `404`), в списке и деталях товаров (`404`), поиске, автодополнении, брендах, линейках моделей, подборках главной и `stores/by-slug/{slug}/products/`. Значения `is_active` у потомков при этом не меняются. Корзина, оформление заказа и `products/{product_id}/stock/` эту проверку не применяют.
 
 ### Корзина
 
@@ -102,7 +103,7 @@ Content-Type: application/json
 - `GET /api/v1/stores/managers/by-slug/{slug}/` - Профиль менеджера
 - `GET /api/v1/stores/managers/by-slug/{slug}/reviews/` - Отзывы о менеджере
 - `GET /api/v1/stores/{id}/` - Детали магазина (по UUID)
-- `GET /api/v1/stores/{id}/stock/` - Остатки товаров в магазине
+- `GET /api/v1/stores/{id}/stock/` - Остатки товаров в магазине (только активный розничный магазин; внутренний склад `is_warehouse` и неактивный магазин → `404`)
 
 ### Бонусы
 

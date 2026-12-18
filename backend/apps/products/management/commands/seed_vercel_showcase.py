@@ -7,6 +7,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from apps.products.models import Category, Product, ProductColor, ProductImage
+from apps.products.services.lifecycle import apply_manual_active_state
 from apps.stores.models import Stock, Store
 
 SHOWCASE = [
@@ -105,8 +106,7 @@ class Command(BaseCommand):
             },
         )
         if not category.is_active:
-            category.is_active = True
-            category.save(update_fields=["is_active"])
+            category.save(update_fields=apply_manual_active_state(category, True))
 
         store, _ = Store.objects.get_or_create(
             slug="ringoo-main",
@@ -140,14 +140,14 @@ class Command(BaseCommand):
             if was_created:
                 created += 1
             else:
-                product.is_active = True
+                active_fields = apply_manual_active_state(product, True)
                 product.is_featured = True
                 product.category = category
                 product.price = Decimal(row["price"])
                 product.old_price = Decimal(row["old_price"])
                 product.save(
                     update_fields=[
-                        "is_active",
+                        *active_fields,
                         "is_featured",
                         "category",
                         "price",

@@ -20,6 +20,7 @@ from django.utils.text import slugify
 
 from apps.products.models import Category, Product, ProductColor, ProductImage
 from apps.products.services.image_pipeline import bytes_to_webp_on_white
+from apps.products.services.lifecycle import manual_active_state_fields
 from apps.products.services.public_catalog_flat import (
     canonical_color_slug,
     group_flat_images_by_color,
@@ -117,10 +118,14 @@ class Command(BaseCommand):
         if not found_any:
             self.stdout.write(self.style.WARNING("Нет папок брендов для импорта."))
         elif not dry:
-            from apps.products.cache_utils import bump_products_list_version
+            from apps.products.cache_utils import SCOPE_CATEGORIES, SCOPE_PRODUCTS, invalidate_catalog
 
-            bump_products_list_version()
-            self.stdout.write(self.style.SUCCESS("Кэш списка товаров сброшен."))
+            # Category обновлялись через QuerySet.update (без сигналов).
+            invalidation = invalidate_catalog({SCOPE_PRODUCTS, SCOPE_CATEGORIES}, reason="import_public_catalog")
+            if invalidation.ok:
+                self.stdout.write(self.style.SUCCESS("Кэш каталога сброшен."))
+            else:
+                self.stdout.write(self.style.ERROR(f"Кэш каталога не сброшен: {invalidation.error}"))
 
     def _ensure_categories(self, dry: bool) -> dict[str, Category] | None:
         if dry:
@@ -139,13 +144,13 @@ class Command(BaseCommand):
             )
             Category.objects.filter(pk=cat.pk).update(
                 title=cat_title,
-                is_active=True,
                 sort_order=sort_order,
+                **manual_active_state_fields(True),
             )
             out[cat_slug] = cat
             slugs.append(cat_slug)
 
-        Category.objects.filter(slug__in=slugs).update(is_active=True)
+        Category.objects.filter(slug__in=slugs).update(**manual_active_state_fields(True))
         return out
 
     def _import_model(

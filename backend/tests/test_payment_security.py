@@ -90,33 +90,42 @@ class PaymentForgerySecurityTests(TestCase):
         self.api = APIClient()
 
     def test_client_cannot_set_order_paid_via_create_fields(self):
-        """Mass-assignment: status/paid в create не принимаются."""
+        """Mass-assignment: status/paid/total в create не принимаются — итог считает сервер."""
         order, product, store = _catalog_order()
-        ser = OrderCreateSerializer(
-            data={
-                "full_name": "X",
-                "phone": "79001112233",
-                "delivery_type": Order.DELIVERY_PICKUP,
-                "store": str(store.id),
-                "payment_type": Order.PAYMENT_ONLINE,
-                "items": [{"product_id": str(product.id), "quantity": 1}],
-                "total_amount": "1.00",
-                "delivery_cost": "999.00",
-                "consent_personal_data": True,
-                "consent_offer": True,
-                "status": "confirmed",
-                "paid": True,
-                "is_paid": True,
-                "payment_id": "evil",
-            }
-        )
-        self.assertTrue(ser.is_valid(), ser.errors)
-        self.assertEqual(ser.validated_data["delivery_cost"], Decimal("0"))
-        # online = безнал → base × 1.20 (клиентский total_amount игнорируется)
-        self.assertEqual(ser.validated_data["total_amount"], Decimal("1200.00"))
-        self.assertNotIn("status", ser.validated_data)
-        self.assertNotIn("paid", ser.validated_data)
-        self.assertNotIn("is_paid", ser.validated_data)
+
+        def _validate():
+            ser = OrderCreateSerializer(
+                data={
+                    "full_name": "X",
+                    "phone": "79001112233",
+                    "delivery_type": Order.DELIVERY_PICKUP,
+                    "store": str(store.id),
+                    "payment_type": Order.PAYMENT_ONLINE,
+                    "items": [{"product_id": str(product.id), "quantity": 1}],
+                    "total_amount": "1.00",
+                    "delivery_cost": "999.00",
+                    "consent_personal_data": True,
+                    "consent_offer": True,
+                    "status": "confirmed",
+                    "paid": True,
+                    "is_paid": True,
+                    "payment_id": "evil",
+                }
+            )
+            self.assertTrue(ser.is_valid(), ser.errors)
+            self.assertEqual(ser.validated_data["delivery_cost"], Decimal("0"))
+            self.assertNotIn("status", ser.validated_data)
+            self.assertNotIn("paid", ser.validated_data)
+            self.assertNotIn("is_paid", ser.validated_data)
+            self.assertNotIn("payment_id", ser.validated_data)
+            return ser.validated_data["total_amount"]
+
+        # Несерийный товар: безнал без наценки → base (клиентский total_amount игнорируется).
+        self.assertEqual(_validate(), Decimal("1000.00"))
+        # Серийный товар: online = безнал → base × 1.20.
+        product.is_serial = True
+        product.save(update_fields=["is_serial"])
+        self.assertEqual(_validate(), Decimal("1200.00"))
         # исходный заказ в БД не трогаем этим serializer.validate
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_NEW)
@@ -579,7 +588,17 @@ class OrderPaymentAccessSecurityTests(TestCase):
             "/api/v1/orders/track/",
             {"order_number": order.order_number},
         )
-        self.assertEqual(resp.status_code, 400)
+        # Блок 7.3: нейтральный 404 — тот же ответ, что и для неверной пары,
+        # чтобы код ответа не раскрывал существование заказа.
+        self.assertEqual(resp.status_code, 404)
+        wrong_pair = self.api.get(
+            "/api/v1/orders/track/",
+            {"order_number": order.order_number, "phone": "79009999999"},
+        )
+        self.assertEqual(wrong_pair.status_code, 404)
+        self.assertEqual(resp.json(), wrong_pair.json())
+        self.assertEqual(set(resp.json()), {"detail"})
+        self.assertNotIn(order.order_number, resp.content.decode())
 
 
 class StaffEscalationSecurityTests(TestCase):

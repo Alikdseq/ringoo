@@ -14,9 +14,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.audit.services import log_admin_action
+from apps.products.cache_utils import SCOPE_HOME_COLLECTIONS, SCOPE_PRODUCTS, invalidate_catalog
 from apps.products.models import Category, Product, ProductColor, ProductImage, ProductSpec
 from apps.products.serializers import ProductDetailSerializer
 from apps.products.services.bulk_import import build_import_template_xlsx, run_bulk_import
+from apps.products.services.lifecycle import manual_active_state_fields
 from apps.products.utils import slugify_product_title, unique_product_slug
 from config.public_urls import absolute_media_url
 
@@ -233,6 +235,16 @@ def _filter_admin_products_queryset(queryset, params):
     return qs
 
 
+def _manual_active_state_kwargs(serializer) -> dict:
+    """Доп. поля для serializer.save(), если PATCH реально меняет is_active."""
+    if "is_active" not in serializer.validated_data:
+        return {}
+    new_value = bool(serializer.validated_data["is_active"])
+    if serializer.instance is not None and serializer.instance.is_active == new_value:
+        return {}
+    return manual_active_state_fields(new_value)
+
+
 class ProductAdminListView(ListAPIView):
     permission_classes = admin_permissions(RINGOO_GROUP_CATALOG)
     serializer_class = ProductAdminListSerializer
@@ -271,10 +283,8 @@ class ProductAdminUpdateView(UpdateAPIView):
     lookup_field = "pk"
 
     def perform_update(self, serializer):
-        instance = serializer.save()
-        from apps.products.catalog_analytics import invalidate_home_collection_cache
-
-        invalidate_home_collection_cache()
+        # Кэш каталога и подборок инвалидирует post_save Product (invalidate_catalog).
+        instance = serializer.save(**_manual_active_state_kwargs(serializer))
         log_admin_action(
             self.request,
             action="product_update",
@@ -339,10 +349,8 @@ class ProductAdminCreateView(CreateAPIView):
     serializer_class = ProductAdminCreateSerializer
 
     def perform_create(self, serializer):
+        # Кэш каталога и подборок инвалидирует post_save Product (invalidate_catalog).
         instance = serializer.save()
-        from apps.products.catalog_analytics import invalidate_home_collection_cache
-
-        invalidate_home_collection_cache()
         log_admin_action(
             self.request,
             action="product_create",
@@ -389,11 +397,14 @@ class ProductAdminBulkSetActiveView(APIView):
         if not changing_ids:
             return Response({"updated": 0})
 
-        updated = Product.objects.filter(id__in=changing_ids).update(is_active=is_active_bool)
+        updated = Product.objects.filter(id__in=changing_ids).update(
+            **manual_active_state_fields(is_active_bool)
+        )
         if updated:
-            from apps.products.catalog_analytics import invalidate_home_collection_cache
-
-            invalidate_home_collection_cache()
+            invalidate_catalog(
+                {SCOPE_PRODUCTS, SCOPE_HOME_COLLECTIONS},
+                reason="admin_bulk_set_active",
+            )
         return Response({"updated": updated})
 
 
@@ -487,6 +498,7 @@ class ProductAdminBulkUpdatePricesView(APIView):
 
         if to_update:
             Product.objects.bulk_update(to_update, [field])
+            invalidate_catalog({SCOPE_PRODUCTS}, reason="admin_bulk_update_prices")
 
         return Response(
             {
@@ -592,6 +604,9 @@ class CategoryAdminUpdateView(UpdateAPIView):
     http_method_names = ["patch", "delete"]
     lookup_url_kwarg = "pk"
     lookup_field = "pk"
+
+    def perform_update(self, serializer):
+        serializer.save(**_manual_active_state_kwargs(serializer))
 
     def delete(self, request, *args, **kwargs):
         from django.conf import settings

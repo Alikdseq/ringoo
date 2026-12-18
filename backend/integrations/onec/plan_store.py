@@ -565,6 +565,9 @@ def apply_saved_plan(
         result = _apply_catalog_import_plan(
             plan, gate=gate, expected_plan_id=row.plan_id
         )
+        # Транзакция apply уже закоммичена: группа инвалидации выполнена в on_commit.
+        invalidation = result.pop("_cache_invalidation", None)
+        result["cache_invalidation"] = invalidation.as_dict() if invalidation is not None else None
         # refresh row after consume
         row.refresh_from_db()
         mark_plan_applied(row)

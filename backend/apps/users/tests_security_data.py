@@ -105,3 +105,42 @@ class TestAuditLogOnOrderExport(TestCase):
             changes={"count": 3},
         )
         self.assertEqual(AuditLog.objects.count(), before + 1)
+
+    def test_log_admin_action_serializes_validated_data(self):
+        """validated_data с FK, Decimal, datetime, UUID пишется в JSONField без ошибки."""
+        import uuid
+        from datetime import datetime, timezone
+        from decimal import Decimal
+
+        from django.contrib.auth import get_user_model
+        from django.test import RequestFactory
+
+        from apps.audit.models import AuditLog
+        from apps.audit.services import log_admin_action
+        from apps.products.models import Category
+
+        User = get_user_model()
+        staff = User.objects.create_user(phone="79994443323", password="pw", is_staff=True)
+        category = Category.objects.create(title="Audit", slug="audit-cat")
+        req = RequestFactory().post("/")
+        req.user = staff
+        uid = uuid.uuid4()
+        log_admin_action(
+            req,
+            action="product_create",
+            model_name="products.Product",
+            changes={
+                "category": category,
+                "price": Decimal("99990.00"),
+                "when": datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc),
+                "ids": [uid],
+                "nested": {"cat": category},
+            },
+        )
+        log = AuditLog.objects.latest("created_at")
+        log.refresh_from_db()
+        self.assertEqual(log.changes["category"], str(category.pk))
+        self.assertEqual(log.changes["price"], "99990.00")
+        self.assertEqual(log.changes["when"], "2026-12-18T12:00:00Z")
+        self.assertEqual(log.changes["ids"], [str(uid)])
+        self.assertEqual(log.changes["nested"], {"cat": str(category.pk)})

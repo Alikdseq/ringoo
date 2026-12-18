@@ -276,6 +276,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     non_cash_price = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
     internal_warehouse_available = serializers.SerializerMethodField()
+    available_quantity_total = serializers.SerializerMethodField()
     availability_status = serializers.SerializerMethodField()
     is_in_user_cart = serializers.SerializerMethodField()
 
@@ -311,6 +312,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "discount_percent",
             "stock",
             "internal_warehouse_available",
+            "available_quantity_total",
             "availability_status",
             "is_in_user_cart",
             "created_at",
@@ -366,12 +368,25 @@ class ProductDetailSerializer(serializers.ModelSerializer):
         except (ImportError, AttributeError, TypeError, ValueError):
             return 0
 
+    def get_available_quantity_total(self, obj) -> int:
+        """
+        Канонический доступный остаток — как ProductListSerializer:
+        сумма max(0, qty - reserved) по всем активным точкам (включая tech-sklad).
+        Prefetch stock_items (store__is_active=True) → без доп. SQL.
+        """
+        try:
+            from apps.stores.models import Stock
+
+            cache = getattr(obj, "_prefetched_objects_cache", None)
+            if cache is not None and "stock_items" in cache:
+                return Stock.available_from_stock_rows(obj.stock_items.all())
+            return Stock.available_quantity_retail(obj.pk)
+        except (AttributeError, Exception):
+            return 0
+
     def get_availability_status(self, obj):
-        """Статус наличия: in_stock | out_of_stock (retail + внутренний склад)."""
-        rows = self._public_stock_cached(obj)
-        retail_total = sum(int(r.get("available_quantity") or 0) for r in rows)
-        warehouse_total = self.get_internal_warehouse_available(obj)
-        return "in_stock" if (retail_total + warehouse_total) > 0 else "out_of_stock"
+        """Статус наличия: in_stock | out_of_stock по каноническому total."""
+        return "in_stock" if self.get_available_quantity_total(obj) > 0 else "out_of_stock"
 
     def get_is_in_user_cart(self, obj):
         """True, если товар в корзине авторизованного пользователя."""

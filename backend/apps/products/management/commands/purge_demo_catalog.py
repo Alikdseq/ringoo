@@ -5,7 +5,14 @@
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from apps.products.cache_utils import (
+    SCOPE_CATEGORIES,
+    SCOPE_HOME_COLLECTIONS,
+    SCOPE_PRODUCTS,
+    invalidate_catalog,
+)
 from apps.products.models import Category, Product
+from apps.products.services.lifecycle import manual_active_state_fields
 
 ALLOWED_CATEGORY_SLUGS = frozenset(
     {
@@ -73,8 +80,16 @@ class Command(BaseCommand):
         with transaction.atomic():
             deleted, _ = qs_bad_products.delete()
             self.stdout.write(self.style.SUCCESS(f"Удалено объектов (каскад): {deleted}"))
-            updated = qs_bad_cats.update(is_active=False)
+            updated = qs_bad_cats.update(**manual_active_state_fields(False))
             self.stdout.write(self.style.SUCCESS(f"Категорий деактивировано: {updated}"))
-            Category.objects.filter(slug__in=ALLOWED_CATEGORY_SLUGS).update(is_active=True)
+            Category.objects.filter(slug__in=ALLOWED_CATEGORY_SLUGS).update(
+                **manual_active_state_fields(True)
+            )
+            invalidation = invalidate_catalog(
+                {SCOPE_PRODUCTS, SCOPE_CATEGORIES, SCOPE_HOME_COLLECTIONS},
+                reason="purge_demo_catalog",
+            )
 
+        if not invalidation.ok:
+            self.stdout.write(self.style.ERROR(f"Кэш каталога не сброшен: {invalidation.error}"))
         self.stdout.write(self.style.SUCCESS("Готово."))

@@ -8,7 +8,7 @@ from typing import ClassVar
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q
+from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404
 
 from rest_framework import viewsets
@@ -30,6 +30,7 @@ from .cache_utils import (
     product_models_cache_key,
 )
 from .catalog_filters import aggregate_product_models, apply_catalog_filters
+from .category_tree import visible_categories_q, visible_products_q
 from .models import Category, Product, ProductColor, ProductImage
 from .search_relevance import EXPLICIT_CATALOG_ORDERINGS, order_by_search_relevance
 from .search_synonyms import get_search_terms
@@ -123,11 +124,11 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
         is_active = params.get("is_active")
         if is_active is not None:
             if is_active.lower() in ("true", "1", "yes"):
-                qs = qs.filter(is_active=True)
+                qs = qs.filter(visible_categories_q())
             elif is_active.lower() in ("false", "0", "no"):
                 qs = qs.filter(is_active=False)
         else:
-            qs = qs.filter(is_active=True)
+            qs = qs.filter(visible_categories_q())
         return qs
 
 
@@ -186,7 +187,7 @@ class ProductListView(ListAPIView):
             base_order = ("-created_at", "id")
 
         qs = (
-            Product.objects.filter(is_active=True, category__is_active=True)
+            Product.objects.filter(visible_products_q())
             .select_related("category")
             .prefetch_related(
                 Prefetch(
@@ -231,7 +232,7 @@ class ProductModelsListView(APIView):
         if cached is not None:
             return apply_public_cache_headers(Response({"results": cached}))
 
-        qs = Product.objects.filter(is_active=True, category__is_active=True)
+        qs = Product.objects.filter(visible_products_q())
         qs = apply_catalog_filters(qs, request.query_params, exclude_model=True)
         results = aggregate_product_models(qs)
         cache.set(cache_key, results, timeout=timeout)
@@ -253,7 +254,7 @@ class ProductBrandsListView(APIView):
         if cached is not None:
             return apply_public_cache_headers(Response(cached))
         brands = list(
-            Product.objects.filter(is_active=True, category__is_active=True)
+            Product.objects.filter(visible_products_q())
             .exclude(brand__isnull=True)
             .exclude(brand="")
             .values_list("brand", flat=True)
@@ -288,7 +289,7 @@ class ProductAutocompleteView(APIView):
             return apply_public_cache_headers(Response(cached))
 
         qs = (
-            Product.objects.filter(is_active=True, category__is_active=True)
+            Product.objects.filter(visible_products_q())
             .filter(
                 Q(
                     *(
@@ -338,7 +339,7 @@ class ProductDetailView(RetrieveAPIView):
 
     def get_queryset(self):
         return (
-            Product.objects.filter(is_active=True, category__is_active=True)
+            Product.objects.filter(visible_products_q())
             .select_related("category")
             .prefetch_related(
                 Prefetch(

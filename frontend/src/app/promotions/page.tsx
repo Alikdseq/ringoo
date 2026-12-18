@@ -12,7 +12,10 @@ import { getMediaUrl } from '@/lib/image-url';
 import { usePromotionCountdown } from '@/lib/hooks/usePromotionCountdown';
 import { CURRENCY_SYMBOL } from '@/lib/constants';
 import { resolveProductDisplayPrice } from '@/lib/product-pricing';
-import { DualPrice } from '@/components/features/products/DualPrice';
+import {
+  DualPrice,
+  shouldShowLastPriceLabel,
+} from '@/components/features/products/DualPrice';
 import { cn } from '@/lib/theme/utils';
 import { HOME_SECTION_CLASS, HOME_SECTION_INNER_CLASS } from '@/lib/theme/spacing';
 import { Button } from '@/components/ui/Button';
@@ -415,6 +418,9 @@ function ProductOfDayProductBlock({ product }: { product: Product }) {
                   size="pdp"
                   align="left"
                   className="items-center text-center"
+                  showLastPriceLabel={shouldShowLastPriceLabel(
+                    product.available_quantity_total
+                  )}
                 />
               </div>
 

@@ -97,7 +97,7 @@ class Block6PerformanceBaselineAndGuardrails(TestCase):
         )
 
     def test_product_detail_query_budget(self):
-        products, _ = self._seed_catalog(2, 9, 3)
+        products, store_list = self._seed_catalog(2, 9, 3)
         slug = products[0].slug
         with CaptureQueriesContext(connection) as ctx:
             t0 = time.perf_counter()
@@ -106,8 +106,15 @@ class Block6PerformanceBaselineAndGuardrails(TestCase):
         self.assertEqual(r.status_code, 200)
         body = r.json()
         self.assertIn("stock", body)
-        # Одна строка на активный магазин (агрегация серий)
-        self.assertEqual(len(body["stock"]), 9)
+        # Одна строка на активный розничный магазин (агрегация серий);
+        # внутренний склад (is_warehouse) в построчное наличие не входит.
+        retail_ids = {str(s.pk) for s in store_list if not s.is_warehouse}
+        warehouse_ids = {str(s.pk) for s in store_list if s.is_warehouse}
+        self.assertEqual(len(retail_ids), 8)
+        self.assertEqual(len(warehouse_ids), 1)
+        self.assertEqual({row["store"] for row in body["stock"]}, retail_ids)
+        # Остаток склада учитывается в общем доступном количестве: 9 точек × 3 серии × (5 − 1).
+        self.assertEqual(body["available_quantity_total"], 9 * 3 * 4)
         self.assertLessEqual(
             len(ctx),
             15,

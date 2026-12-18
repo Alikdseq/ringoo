@@ -1,25 +1,27 @@
 """
-Сигналы приложения products: инвалидация кэша списка товаров и категорий (задача 2.5.2, 2.5.3).
+Сигналы приложения products: инвалидация кэша каталога (через invalidate_catalog, после commit).
 """
 
-from django.core.cache import cache
 from django.db.models.signals import post_delete, post_save
 
+from .cache_utils import SCOPE_CATEGORIES, SCOPE_HOME_COLLECTIONS, SCOPE_PRODUCTS, invalidate_catalog
 
-def _invalidate_products_list_cache(**kwargs):
-    """Инвалидировать кэш списка товаров при изменении Product или Category."""
-    from .cache_utils import bump_products_list_version
+# sender label -> области кэша, которые зависят от модели
+_CACHE_SCOPES_BY_MODEL = {
+    "stock": {SCOPE_PRODUCTS},
+    # Store.is_active и состав точек входят в stock / available_quantity_total товара.
+    "store": {SCOPE_PRODUCTS},
+    "product": {SCOPE_PRODUCTS, SCOPE_HOME_COLLECTIONS},
+    "category": {SCOPE_PRODUCTS, SCOPE_CATEGORIES},
+    "productcolor": {SCOPE_PRODUCTS},
+    "productimage": {SCOPE_PRODUCTS},
+    "productspec": {SCOPE_PRODUCTS},
+}
 
-    bump_products_list_version()
 
-
-def _invalidate_categories_list_cache(**kwargs):
-    """Инвалидировать кэш списка категорий при изменении Category (см. docstring выше про версии)."""
-    try:
-        version = cache.get("category_list_version") or 0
-        cache.set("category_list_version", version + 1, timeout=None)
-    except Exception:
-        pass
+def _invalidate_catalog_cache(sender, **kwargs):
+    label = sender._meta.model_name
+    invalidate_catalog(_CACHE_SCOPES_BY_MODEL[label], reason=f"signal:{label}")
 
 
 def _on_order_saved_revoke_refunded_purchases(sender, instance, **kwargs):
@@ -42,9 +44,9 @@ def _on_order_saved_revoke_refunded_purchases(sender, instance, **kwargs):
 
 def _connect_cache_invalidation():
     from apps.orders.models import Order
-    from apps.stores.models import Stock
+    from apps.stores.models import Stock, Store
 
-    from .models import Category, Product, ProductColor, ProductImage  # noqa: I001
+    from .models import Category, Product, ProductColor, ProductImage, ProductSpec  # noqa: I001
 
     post_save.connect(
         _on_order_saved_revoke_refunded_purchases,
@@ -53,33 +55,9 @@ def _connect_cache_invalidation():
     )
 
     for signal in (post_save, post_delete):
-        signal.connect(
-            _invalidate_products_list_cache,
-            sender=Stock,
-            dispatch_uid="products.cache_invalidate.stock",
-        )
-        signal.connect(
-            _invalidate_products_list_cache,
-            sender=Product,
-            dispatch_uid="products.cache_invalidate.product",
-        )
-        signal.connect(
-            _invalidate_products_list_cache,
-            sender=Category,
-            dispatch_uid="products.cache_invalidate.category_products",
-        )
-        signal.connect(
-            _invalidate_products_list_cache,
-            sender=ProductColor,
-            dispatch_uid="products.cache_invalidate.productcolor",
-        )
-        signal.connect(
-            _invalidate_products_list_cache,
-            sender=ProductImage,
-            dispatch_uid="products.cache_invalidate.productimage",
-        )
-        signal.connect(
-            _invalidate_categories_list_cache,
-            sender=Category,
-            dispatch_uid="products.cache_invalidate.category_list",
-        )
+        for model in (Stock, Store, Product, Category, ProductColor, ProductImage, ProductSpec):
+            signal.connect(
+                _invalidate_catalog_cache,
+                sender=model,
+                dispatch_uid=f"products.cache_invalidate.{model._meta.model_name}",
+            )

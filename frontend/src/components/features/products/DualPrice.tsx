@@ -9,7 +9,20 @@ type DualPriceProps = {
   size?: 'card' | 'pdp' | 'inline';
   className?: string;
   align?: 'left' | 'right';
+  /**
+   * Только при достоверном нулевом остатке (available_quantity_total === 0).
+   * null/undefined не передавать — надпись не показывают.
+   */
+  showLastPriceLabel?: boolean;
 };
+
+function LastPriceLabel({ className }: { className?: string }) {
+  return (
+    <p className={cn('text-xs font-medium text-foreground-muted', className)}>
+      Последняя цена
+    </p>
+  );
+}
 
 function pricesEqual(cashPrice: string, nonCashPrice: string): boolean {
   const a = Number(cashPrice);
@@ -29,14 +42,19 @@ export function DualPrice({
   size = 'card',
   className,
   align = 'left',
+  showLastPriceLabel = false,
 }: DualPriceProps) {
   const alignCls = align === 'right' ? 'items-end text-right' : 'items-start text-left';
   const single = pricesEqual(cashPrice, nonCashPrice);
+  const lastPrice = showLastPriceLabel ? <LastPriceLabel /> : null;
 
   if (size === 'inline') {
     if (single) {
       return (
         <span className={cn('inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5', className)}>
+          {showLastPriceLabel ? (
+            <span className="basis-full text-xs font-medium text-foreground-muted">Последняя цена</span>
+          ) : null}
           <span className="whitespace-nowrap font-semibold text-foreground">
             {formatMoneyRu(cashPrice)}&nbsp;{CURRENCY_SYMBOL}
           </span>
@@ -45,6 +63,9 @@ export function DualPrice({
     }
     return (
       <span className={cn('inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5', className)}>
+        {showLastPriceLabel ? (
+          <span className="basis-full text-xs font-medium text-foreground-muted">Последняя цена</span>
+        ) : null}
         <span className="whitespace-nowrap font-semibold text-foreground">
           {formatMoneyRu(nonCashPrice)}&nbsp;{CURRENCY_SYMBOL}
         </span>
@@ -60,6 +81,7 @@ export function DualPrice({
     if (single) {
       return (
         <div className={cn('flex min-w-0 max-w-full flex-col gap-1', alignCls, className)}>
+          {lastPrice}
           <p className="max-w-full break-words text-[clamp(1.5rem,7vw,2.75rem)] font-semibold leading-none text-foreground tabular-nums lg:whitespace-nowrap lg:text-[44px] xl:text-[56px]">
             {formatMoneyRu(cashPrice)}&nbsp;{CURRENCY_SYMBOL}
           </p>
@@ -68,6 +90,7 @@ export function DualPrice({
     }
     return (
       <div className={cn('flex min-w-0 max-w-full flex-col gap-1', alignCls, className)}>
+        {lastPrice}
         <p className="max-w-full break-words text-[clamp(1.5rem,7vw,2.75rem)] font-semibold leading-none text-foreground tabular-nums lg:whitespace-nowrap lg:text-[44px] xl:text-[56px]">
           {formatMoneyRu(nonCashPrice)}&nbsp;{CURRENCY_SYMBOL}
         </p>
@@ -82,6 +105,7 @@ export function DualPrice({
   if (single) {
     return (
       <div className={cn('flex min-w-0 max-w-full flex-col gap-0.5 overflow-hidden', alignCls, className)}>
+        {lastPrice}
         <span className="max-w-full break-words text-[19px] font-semibold leading-snug tabular-nums text-foreground sm:text-[20px]">
           {formatMoneyRu(cashPrice)}&nbsp;{CURRENCY_SYMBOL}
         </span>
@@ -91,6 +115,7 @@ export function DualPrice({
 
   return (
     <div className={cn('flex min-w-0 max-w-full flex-col gap-0.5 overflow-hidden', alignCls, className)}>
+      {lastPrice}
       <span className="max-w-full break-words text-[19px] font-semibold leading-snug tabular-nums text-foreground sm:text-[20px]">
         {formatMoneyRu(nonCashPrice)}&nbsp;{CURRENCY_SYMBOL}
       </span>
@@ -102,4 +127,11 @@ export function DualPrice({
       </div>
     </div>
   );
+}
+
+/** Только явный ноль. null/undefined — не «последняя цена». */
+export function shouldShowLastPriceLabel(
+  availableQuantityTotal: number | null | undefined
+): boolean {
+  return typeof availableQuantityTotal === 'number' && availableQuantityTotal === 0;
 }

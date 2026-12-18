@@ -536,6 +536,17 @@ if ONE_C_CATALOG_SYNC_ENABLED:
         "schedule": float(ONE_C_CATALOG_SYNC_INTERVAL_SECONDS),
     }
 
+# Ежедневная синхронизация категорий (папок) из 1С (03:00 Europe/Moscow). По умолчанию ВЫКЛ.
+_onec_cat_daily = os.getenv("ONE_C_CATEGORIES_SYNC_ENABLED", "").strip().lower()
+ONE_C_CATEGORIES_SYNC_ENABLED = _onec_cat_daily in ("1", "true", "yes")
+if ONE_C_CATEGORIES_SYNC_ENABLED:
+    from celery.schedules import crontab as _celery_crontab
+
+    CELERY_BEAT_SCHEDULE["onec-daily-categories-sync"] = {
+        "task": "apps.products.tasks.scheduled_onec_categories_sync_task",
+        "schedule": _celery_crontab(hour=3, minute=0),
+    }
+
 # --- Сбербанк ecom (интернет-эквайринг). По умолчанию тест, выключен. ---
 # Бой: https://epay.sberbank.ru — только после явного подтверждения, не переключать автоматически.
 SBER_ECOM_BASE_URL = os.getenv("SBER_ECOM_BASE_URL", "https://ecomtest.sberbank.ru").rstrip("/")

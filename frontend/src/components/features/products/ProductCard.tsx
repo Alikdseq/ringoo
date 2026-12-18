@@ -28,7 +28,10 @@ import {
 } from '@/lib/product-colors';
 import { catalogCardImageClassName } from '@/lib/product-image-boost';
 import { resolveProductDisplayPrice } from '@/lib/product-pricing';
-import { DualPrice } from '@/components/features/products/DualPrice';
+import {
+  DualPrice,
+  shouldShowLastPriceLabel,
+} from '@/components/features/products/DualPrice';
 import { dedupeById } from '@/lib/dedupe-by-id';
 import { trackCatalogEvent } from '@/lib/api/services/analytics.service';
 import { Swiper, SwiperSlide } from 'swiper/react';
@@ -455,6 +458,7 @@ export function ProductCard({
                 nonCashPrice={displayPrice.non_cash_price}
                 size="card"
                 className="min-w-0 flex-1"
+                showLastPriceLabel={shouldShowLastPriceLabel(product.available_quantity_total)}
               />
               <div className="flex shrink-0 flex-col gap-2 md:hidden">
                 <motion.div

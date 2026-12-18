@@ -9,6 +9,7 @@ from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.permissions import AllowAny
 
 from apps.orders.models import ManagerRating
+from apps.products.category_tree import visible_products_q
 from apps.products.models import Product, ProductColor, ProductImage
 from apps.products.serializers import ProductListSerializer
 from config.throttling import AnonReadRateThrottle, UserReadRateThrottle
@@ -171,7 +172,7 @@ class StoreProductsBySlugView(ListAPIView):
             store=store,
         ).filter(quantity__gt=F("reserved_quantity"))
         return (
-            Product.objects.filter(is_active=True, category__is_active=True)
+            Product.objects.filter(visible_products_q())
             .filter(Exists(has_stock))
             .select_related("category")
             .prefetch_related(
