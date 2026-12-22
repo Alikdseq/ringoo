@@ -495,6 +495,12 @@ ONE_C_PASSWORD = os.getenv("ONE_C_PASSWORD", "") or os.getenv("ONE_C_API_PASSWOR
 ONE_C_API_USER = ONE_C_LOGIN  # alias
 ONE_C_API_PASSWORD = ONE_C_PASSWORD  # alias
 ONE_C_API_TIMEOUT = int(os.getenv("ONE_C_API_TIMEOUT", "60"))
+# POST к 1С по http:// — только внутри VPN: флаг + точный origin (scheme://ip:port) из allowlist,
+# хост — частный IP-адрес. Остальные адреса — только https://.
+ONE_C_ALLOW_HTTP_OVER_VPN = os.getenv("ONE_C_ALLOW_HTTP_OVER_VPN", "").strip().lower() in ("1", "true", "yes", "on")
+ONE_C_HTTP_ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("ONE_C_HTTP_ALLOWED_ORIGINS", "").split(",") if o.strip()
+]
 ONE_C_API_ENABLED = os.getenv("ONE_C_API_ENABLED", "").strip().lower() in (
     "1",
     "true",

@@ -14,6 +14,7 @@ HTTP-клиент к сервисам 1С:УТ 11 (инструкция для �
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import os
@@ -120,6 +121,20 @@ def _settings_flag(name: str) -> bool:
     return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _settings_list(name: str) -> list[str]:
+    try:
+        from django.conf import settings as dj_settings
+
+        if hasattr(dj_settings, name):
+            val = getattr(dj_settings, name) or []
+            if isinstance(val, str):
+                val = val.split(",")
+            return [str(v).strip() for v in val if str(v).strip()]
+    except Exception:  # noqa: BLE001
+        pass
+    return [v.strip() for v in os.getenv(name, "").split(",") if v.strip()]
+
+
 def _settings_int(name: str, default: int) -> int:
     raw = _settings_or_env(name, "")
     if not raw:
@@ -195,12 +210,44 @@ class OneCClient:
         return opener.open(request, timeout=self.timeout)
 
     def _require_https(self) -> None:
-        """Basic Authorization к методам сайта — только по HTTPS (инструкция 1С)."""
-        if (urlparse(self.base_url).scheme or "").lower() != "https":
-            raise OneCClientError(
-                "ONE_C_API_BASE_URL должен использовать https:// для регистрации и заказов",
-                status_code=400,
-            )
+        """
+        Basic Authorization к методам сайта — только по HTTPS (инструкция 1С).
+        Исключение: http:// внутри VPN при ONE_C_ALLOW_HTTP_OVER_VPN и точном совпадении
+        origin с ONE_C_HTTP_ALLOWED_ORIGINS (хост — частный IP, без userinfo).
+        """
+        scheme = (urlparse(self.base_url).scheme or "").lower()
+        if scheme == "https":
+            return
+        if scheme == "http" and self._http_allowed_over_vpn():
+            return
+        raise OneCClientError(
+            "ONE_C_API_BASE_URL должен использовать https:// для регистрации и заказов",
+            status_code=400,
+        )
+
+    def _http_allowed_over_vpn(self) -> bool:
+        if not _settings_flag("ONE_C_ALLOW_HTTP_OVER_VPN"):
+            return False
+        parsed = urlparse(self.base_url)
+        if parsed.scheme.lower() != "http" or parsed.username is not None or parsed.password is not None:
+            return False
+        try:
+            parsed.port  # noqa: B018 — некорректный порт → ValueError
+            ip = ipaddress.ip_address(parsed.hostname or "")
+        except ValueError:
+            return False
+        if (
+            not ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+        ):
+            return False
+        origin = f"http://{parsed.netloc.lower()}"
+        allowed = {o.strip().rstrip("/").lower() for o in _settings_list("ONE_C_HTTP_ALLOWED_ORIGINS")}
+        return origin in allowed
 
     def request(
         self,
