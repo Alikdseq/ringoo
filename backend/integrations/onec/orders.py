@@ -102,13 +102,18 @@ def order_sync_enabled() -> bool:
 
 
 def assert_onec_base_url_configured() -> str:
-    """Проверка URL без сети: публикация /razrab/hs и только https://."""
+    """
+    Проверка URL без сети: публикация /razrab/hs и транспорт OneCClient._require_https()
+    (https:// или доверенный http-origin внутри VPN).
+    """
     try:
         url = normalize_onec_base_url(getattr(settings, "ONE_C_API_BASE_URL", None) or "")
     except OneCBaseUrlError as exc:
         raise OneCOrderSyncBlocked(str(exc)) from exc
-    if not url.lower().startswith("https://"):
-        raise OneCOrderSyncBlocked("ONE_C_API_BASE_URL должен использовать https:// (Basic только по HTTPS)")
+    try:
+        OneCClient(base_url=url, enabled=False, username="", password="")._require_https()
+    except OneCClientError as exc:
+        raise OneCOrderSyncBlocked(str(exc)) from exc
     return url
 
 
