@@ -83,4 +83,30 @@ describe('OrderDetailPage states (B8-013)', () => {
     expect(link.getAttribute('href')).toMatch(/^mailto:/);
     expect(link.getAttribute('href')).toContain('R-100');
   });
+
+  it.each([
+    ['pending', /ожидает подтверждения/i],
+    ['rejected', /Свяжитесь с магазином/i],
+  ] as const)('shows cancel request state %s without cancel button', async (state, text) => {
+    getOrder.mockResolvedValue({
+      id: ORDER_ID,
+      order_number: 'R-101',
+      status: 'new',
+      payment_type: 'cash',
+      payment_status: 'pending',
+      delivery_type: 'pickup',
+      total_amount: '1000.00',
+      delivery_cost: '0.00',
+      phone: '79001112233',
+      full_name: 'Test',
+      items: [],
+      created_at: '2026-01-01T00:00:00Z',
+      can_pay: false,
+      can_cancel: false,
+      cancel_request_status: state,
+    });
+    renderPage(<OrderDetailPage />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Отменить заказ/i })).not.toBeInTheDocument();
+  });
 });

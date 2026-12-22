@@ -117,6 +117,7 @@ class OrderSerializer(serializers.ModelSerializer):
             "has_rating",
             "can_pay",
             "can_cancel",
+            "cancel_request_status",
             "payment_status",
         )
         read_only_fields = fields

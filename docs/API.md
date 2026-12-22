@@ -92,6 +92,14 @@ Content-Type: application/json
 - `POST /api/v1/orders/` - Создать заказ (`consent_personal_data`, `consent_offer` обязательны; `consent_marketing` опционален)
 - `GET /api/v1/orders/{id}/` - Детали заказа
 - `POST /api/v1/orders/status/` - Статус заказа по номеру + телефону (урезанный без guest_token)
+- `POST /api/v1/orders/{id}/cancel/` - Отмена своего заказа (гость: `order_number`, `phone`, `guest_token`).
+  `200` — заказ отменён; `202` + `"code": "cancel_pending"` — отмена принята и ждёт подтверждения 1С
+  (заказ ещё активен, `cancel_request_status="pending"`, `can_cancel=false`); повторный запрос, пока
+  отмена ждёт 1С, тоже возвращает `202 cancel_pending` (вторая отмена не создаётся);
+  `409 {"code": "cancel_rejected"}` — 1С отклонила отмену, обратиться в магазин;
+  `400` с `code` — отмена запрещена (`paid_order_cancel_forbidden`, `onec_cancel_rejected`).
+  Поле заказа `cancel_request_status`: `""` | `"pending"` | `"rejected"`. Выдача заказа в 1С во время
+  ожидающей отмены закрывает отмену без отправки и сбрасывает `cancel_request_status`.
 - `POST /api/v1/orders/rate/` - Оценка менеджера по заказу (менеджер только из магазина заказа)
 
 ### Магазины
@@ -129,6 +137,9 @@ Content-Type: application/json
 - `GET /api/v1/admin/content/page-gallery/?placement=` — галереи страниц (staff)
 - `POST /api/v1/admin/content/page-gallery/create/` — загрузить изображение (multipart)
 - `PATCH|DELETE /api/v1/admin/content/page-gallery/{id}/` — изменить / удалить
+- `DELETE /api/v1/admin/orders/{id}/` — скрыть заказ (активный сначала отменяется со снятием резерва).
+  Если документ мог попасть в 1С, ответ `202 {"code": "cancel_pending"}`: отмена ждёт подтверждения 1С,
+  заказ пока не скрывается — повторите удаление после подтверждения.
 
 ## Документация API
 

@@ -283,6 +283,11 @@ export interface Order {
   can_pay?: boolean;
   /** Серверное разрешение на отмену (FUNC-009). */
   can_cancel?: boolean;
+  /**
+   * Отмена, запрошенная на сайте, ждёт подтверждения 1С ('pending')
+   * или отклонена 1С ('rejected'); '' — запроса нет.
+   */
+  cancel_request_status?: '' | 'pending' | 'rejected';
   /** Статус последнего платежа, если есть. */
   payment_status?: string | null;
   /**

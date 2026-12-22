@@ -111,6 +111,10 @@ def transition_order_status(
         if same_closed:
             from integrations.onec.orders import release_order_item_reservations
 
+            if closure_result == Order.CLOSURE_COMPLETED:
+                from integrations.onec.operations import on_order_fulfilled
+
+                on_order_fulfilled(locked)
             release_order_item_reservations(
                 locked,
                 reason=(
@@ -129,6 +133,17 @@ def transition_order_status(
                         locked.pk,
                     )
         return locked
+
+    if (
+        locked.cancel_request_status == Order.CANCEL_REQUEST_PENDING
+        and not (new_status == Order.STATUS_CLOSED and closure_result == Order.CLOSURE_CANCELLED)
+        and not skip_onec_cancel
+        and not allow_system_override
+    ):
+        raise OrderTransitionError(
+            "Отмена заказа ожидает подтверждения 1С — смена статуса недоступна",
+            code="cancel_pending",
+        )
 
     if current == Order.STATUS_CLOSED and not allow_system_override:
         raise OrderTransitionError(
@@ -186,8 +201,11 @@ def transition_order_status(
 
     # ONEC-003: выдача заказа — освобождаем резерв, quantity не трогаем.
     if new_status == Order.STATUS_CLOSED and closure_result == Order.CLOSURE_COMPLETED:
+        from integrations.onec.operations import on_order_fulfilled
         from integrations.onec.orders import release_order_item_reservations
 
+        # Выдача во время ожидающей отмены: отмена в 1С не отправляется, запрос снимается.
+        on_order_fulfilled(locked)
         release_order_item_reservations(locked, reason=reason or "order_completed_release")
         try:
             from apps.products.catalog_analytics import record_purchase_events

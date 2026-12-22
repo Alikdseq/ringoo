@@ -66,13 +66,12 @@ def sync_user_partner_to_onec_task(self, user_id: str):
             user_id,
             getattr(exc, "technical", str(exc)),
         )
-        # Повтор только при сетевых/временных ошибках (pending_review уже защищён в сервисе)
-        if "timeout" in (getattr(exc, "technical", "") or "").lower():
-            raise self.retry(exc=exc)
-        return {"ok": False, "error": exc.public_message}
-    except Exception as exc:  # noqa: BLE001 — логируем и ретраим осторожно
+        # Повторы (5xx, тайм-аут) запланированы в журнале операций и выполняются диспетчером.
+        return {"ok": False, "error": exc.public_message, "retryable": exc.retryable}
+    except Exception:
+        # После HTTP результат мог сохраниться частично — без слепого повтора регистрации.
         logger.exception("onec partner sync unexpected user=%s", user_id)
-        raise self.retry(exc=exc)
+        return {"ok": False, "error": "unexpected"}
 
 
 def enqueue_partner_sync_after_register(user) -> None:

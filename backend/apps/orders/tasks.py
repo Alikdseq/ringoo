@@ -1,101 +1,103 @@
 """
 Celery-задачи заказов: уведомления и синхронизация с 1С.
+
+Обмен с 1С идёт через журнал операций (OneCOperation в БД): задачи — только
+транспорт. Потерянная задача, рестарт воркера или Redis не теряют операцию —
+её подберёт диспетчер (Celery Beat) по next_attempt_at / истёкшей аренде.
 """
 
 import logging
 
+from django.conf import settings
 from django.utils import timezone
 
-from config.optional_task import is_celery_available, shared_task
+from config.optional_task import shared_task
 
 logger = logging.getLogger(__name__)
 
 
-@shared_task
-def sync_order_to_onec_task(order_id, paid=False, _attempt=0):
-    """Асинхронная отправка заказа в 1С (не блокирует оформление на сайте)."""
-    from django.conf import settings
+def _task_result(outcome: dict) -> dict:
+    return {k: v for k, v in outcome.items() if isinstance(v, (str, int, float, bool, type(None)))}
 
+
+@shared_task(acks_late=True, autoretry_for=())
+def process_onec_operation_task(operation_id):
+    """Быстрый путь: одна попытка операции журнала сразу после commit."""
+    from integrations.onec.operations import process_operation
+
+    return _task_result(process_operation(operation_id))
+
+
+@shared_task(acks_late=True, autoretry_for=())
+def dispatch_onec_operations_task():
+    """Celery Beat: восстановление аренд и обработка созревших операций журнала."""
+    from integrations.onec.operations import _op_model, dispatch_due_operations
+    from integrations.onec.orders import order_sync_enabled
+
+    if not (order_sync_enabled() or getattr(settings, "ONE_C_SYNC_PARTNER_ON_REGISTER", False)):
+        return {"skipped": True, "reason": "sync_disabled"}
+    if not _op_model().objects.exists():
+        return {"skipped": True, "reason": "no_operations"}
+    stats = dispatch_due_operations()
+    logger.info("onec_dispatch stage=run result=%s", stats)
+    return stats
+
+
+@shared_task(acks_late=True, autoretry_for=())
+def sync_order_to_onec_task(order_id, paid=False, _attempt=0):
+    """Совместимость: постановка/выполнение операции создания заказа."""
     from integrations.onec.orders import OneCOrderSyncError, sync_order_to_onec
 
     try:
-        return sync_order_to_onec(order_id, paid=bool(paid))
+        return _task_result(sync_order_to_onec(order_id, paid=bool(paid)))
     except OneCOrderSyncError as exc:
-        max_attempts = int(getattr(settings, "ONE_C_ORDER_SYNC_MAX_ATTEMPTS", 5))
-        attempt = int(_attempt or 0)
-        if exc.retryable and attempt + 1 < max_attempts and is_celery_available():
-            countdown = min(60 * (2**attempt), 600)
-            logger.warning(
-                "1C sync retry order=%s paid=%s attempt=%s countdown=%s: %s",
-                order_id,
-                paid,
-                attempt + 1,
-                countdown,
-                exc,
-            )
-            return sync_order_to_onec_task.apply_async(
-                args=(order_id,),
-                kwargs={"paid": bool(paid), "_attempt": attempt + 1},
-                countdown=countdown,
-            )
-        if exc.retryable and not is_celery_available():
-            logger.error(
-                "1C sync failed order=%s (stub: no recursive retry): %s",
-                order_id,
-                exc,
-            )
-        else:
-            logger.error("1C sync failed order=%s paid=%s: %s", order_id, paid, exc)
-        return {
-            "ok": False,
-            "order_id": str(order_id),
-            "error": str(exc),
-            "retryable": exc.retryable,
-        }
+        # Повтор уже запланирован в журнале операций (next_attempt_at).
+        return {"ok": False, "order_id": str(order_id), "code": exc.code, "retryable": exc.retryable}
 
 
-@shared_task
+@shared_task(acks_late=True, autoretry_for=())
 def cancel_order_in_onec_task(order_id, _attempt=0):
-    from django.conf import settings
-
     from integrations.onec.orders import OneCOrderSyncError, cancel_order_in_onec
 
     try:
-        return cancel_order_in_onec(order_id)
+        return _task_result(cancel_order_in_onec(order_id))
     except OneCOrderSyncError as exc:
-        max_attempts = int(getattr(settings, "ONE_C_ORDER_SYNC_MAX_ATTEMPTS", 5))
-        attempt = int(_attempt or 0)
-        if exc.retryable and attempt + 1 < max_attempts and is_celery_available():
-            countdown = min(60 * (2**attempt), 600)
-            logger.warning(
-                "1C cancel retry order=%s attempt=%s countdown=%s: %s",
-                order_id,
-                attempt + 1,
-                countdown,
-                exc,
-            )
-            return cancel_order_in_onec_task.apply_async(
-                args=(order_id,),
-                kwargs={"_attempt": attempt + 1},
-                countdown=countdown,
-            )
-        logger.error("1C cancel failed order=%s: %s", order_id, exc)
-        return {
-            "ok": False,
-            "order_id": str(order_id),
-            "error": str(exc),
-            "retryable": exc.retryable,
-        }
+        return {"ok": False, "order_id": str(order_id), "code": exc.code, "retryable": exc.retryable}
+
+
+@shared_task(autoretry_for=())
+def reconcile_onec_orders_task():
+    """Сверка: недостающие операции журнала для заказов с ONE_C_RECONCILE_SINCE."""
+    from django.core.cache import cache
+
+    from integrations.onec.orders import reconcile_onec_orders
+
+    lock_key = "onec:orders-reconcile"
+    if not cache.add(lock_key, "1", timeout=600):
+        return {"skipped": True, "reason": "locked"}
+    try:
+        stats = reconcile_onec_orders()
+    finally:
+        cache.delete(lock_key)
+    logger.info("1C orders reconcile: %s", stats)
+    return stats
 
 
 def enqueue_order_sync(order_id, *, paid: bool = False) -> None:
+    """Операция создания в журнале (outbox) + быстрый путь после commit."""
     try:
-        sync_order_to_onec_task.delay(str(order_id), paid=bool(paid))
+        from apps.orders.models import Order
+        from integrations.onec.orders import schedule_order_sync
+
+        order = Order.objects.filter(pk=order_id).first()
+        if order is not None:
+            schedule_order_sync(order, paid=bool(paid))
     except Exception:
         logger.exception("Failed to enqueue 1C sync for order=%s", order_id)
 
 
 def enqueue_order_cancel(order_id) -> None:
+    """После локальной отмены: если документ мог остаться в 1С — операция отмены."""
     try:
         cancel_order_in_onec_task.delay(str(order_id))
     except Exception:

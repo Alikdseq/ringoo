@@ -46,25 +46,15 @@ def _catalog(*, vat_qty: int, tech_qty: int):
         is_active=True,
         is_serial=False,
     )
-    vatutina = Store.objects.create(
-        name="Ватутина",
-        slug="vatutina-33" if not Store.objects.filter(slug="vatutina-33").exists() else f"vatutina-33-{n}",
-        city="c",
-        address="a",
-        is_active=True,
-        is_warehouse=False,
+    # Сценарий требует именно точки vatutina-33 и склада tech-sklad (TRANSFER_PICKUP_SLUGS):
+    # на свежей БД их создают миграции stores.0003/0008 — берём их, а не точки с суффиксом.
+    vatutina, _ = Store.objects.update_or_create(
+        slug="vatutina-33",
+        defaults={"name": "Ватутина", "city": "c", "address": "a", "is_active": True, "is_warehouse": False},
     )
-    tech = Store.objects.create(
-        name="Склад",
-        slug=(
-            INTERNAL_WAREHOUSE_SLUG
-            if not Store.objects.filter(slug=INTERNAL_WAREHOUSE_SLUG).exists()
-            else f"{INTERNAL_WAREHOUSE_SLUG}-{n}"
-        ),
-        city="c",
-        address="w",
-        is_active=True,
-        is_warehouse=True,
+    tech, _ = Store.objects.update_or_create(
+        slug=INTERNAL_WAREHOUSE_SLUG,
+        defaults={"name": "Склад", "city": "c", "address": "w", "is_active": True, "is_warehouse": True},
     )
     if vat_qty:
         Stock.objects.create(product=product, store=vatutina, quantity=vat_qty, reserved_quantity=0)
@@ -96,6 +86,9 @@ def _payload(store, product, qty=1):
 class Stage5ConcurrencyPostgresTests(TransactionTestCase):
     def setUp(self):
         _require_postgres()
+        from tests.test_concurrency_postgres import _close_thread_connections
+
+        self.addCleanup(_close_thread_connections)
 
     def test_a_two_buyers_last_unit(self):
         product, vatutina, tech = _catalog(vat_qty=0, tech_qty=1)

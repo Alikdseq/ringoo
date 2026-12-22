@@ -201,7 +201,13 @@ class DualPricingOneCPayloadTests(TestCase):
             is_serial=True,
             onec_code="00-DUAL-1",
         )
-        store = Store.objects.create(name="S2", slug="dual-s2", address="a", city="c")
+        store = Store.objects.create(
+            name="S2",
+            slug="dual-s2",
+            address="a",
+            city="c",
+            onec_warehouse_id="12121212-1212-4212-8212-121212121212",
+        )
         order = Order.objects.create(
             **fsm_v2_create_kwargs(
                 full_name="T",
@@ -223,6 +229,8 @@ class DualPricingOneCPayloadTests(TestCase):
             price=Decimal("120000.00"),
             item_total=Decimal("120000.00"),
             onec_product_code="00-DUAL-1",
+            # Инструкция 1С: у строки обязателен sourceWarehouseId (склад резерва).
+            source_store=store,
         )
         payload_items = build_order_items_payload(order)
         self.assertEqual(len(payload_items), 1)

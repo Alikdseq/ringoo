@@ -120,9 +120,20 @@ export async function updateOrderStatus(id: string, status: string): Promise<Ord
   return data;
 }
 
-/** Админ: безопасное скрытие заказа (soft-delete), без каскадного удаления платежей. */
-export async function softDeleteAdminOrder(id: string): Promise<void> {
-  await apiClient.delete(`/admin/orders/${id}/`);
+/**
+ * Админ: безопасное скрытие заказа (soft-delete), без каскадного удаления платежей.
+ * `cancelPending` — отмена ждёт подтверждения 1С (HTTP 202), заказ пока не скрыт.
+ */
+export async function softDeleteAdminOrder(
+  id: string
+): Promise<{ cancelPending: boolean; detail?: string }> {
+  const response = await apiClient.delete<{ detail?: string; code?: string } | undefined>(
+    `/admin/orders/${id}/`
+  );
+  if (response.status === 202) {
+    return { cancelPending: true, detail: response.data?.detail };
+  }
+  return { cancelPending: false };
 }
 
 /** Админ: подтверждение прибытия товара со склада в магазин выдачи. */

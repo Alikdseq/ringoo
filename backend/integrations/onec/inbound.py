@@ -116,7 +116,7 @@ def _apply_fulfillment(order: Order, data: dict[str, Any]) -> Order:
             http_status=409,
         )
     try:
-        return transition_order_status(
+        updated = transition_order_status(
             order,
             status,
             closure_result=result,
@@ -126,6 +126,12 @@ def _apply_fulfillment(order: Order, data: dict[str, Any]) -> Order:
     except OrderTransitionError as exc:
         http = 409 if exc.code in ("invalid_transition", "order_closed") else 400
         raise OneCInboundError(exc.message, code=exc.code, http_status=http) from exc
+    if updated.is_cancelled():
+        from integrations.onec.operations import on_onec_reported_cancelled
+
+        # Отмена подтверждена 1С: документ отменён там, сверка не шлёт cancel повторно.
+        on_onec_reported_cancelled(updated)
+    return updated
 
 
 def _apply_payment(order: Order, payment: dict[str, Any]) -> Order:
@@ -205,8 +211,8 @@ def _apply_payment(order: Order, payment: dict[str, Any]) -> Order:
         if order.payment_status == Order.PAYMENT_STATUS_PAID:
             return order  # идемпотентно без event_id (event_id ловится выше)
         order.payment_status = Order.PAYMENT_STATUS_PAID
-        order.onec_paid = True
-        order.save(update_fields=["payment_status", "onec_paid", "updated_at"])
+        # onec_paid — значение paid, с которым документ создан в 1С; оплата на кассе его не меняет.
+        order.save(update_fields=["payment_status", "updated_at"])
         return order
 
     if pay_status == Order.PAYMENT_STATUS_REFUNDED:

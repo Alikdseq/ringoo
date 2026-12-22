@@ -24,6 +24,7 @@ import {
   paymentStatusLabel,
 } from '@/lib/orders/status-labels';
 import { formatRuDateTime } from '@/lib/format-date';
+import { getFriendlyErrorMessage } from '@/lib/errors';
 
 const STATUS_LABELS = ORDER_STATUS_LABELS;
 
@@ -73,11 +74,21 @@ export default function AdminOrdersPage() {
     },
   });
 
+  const [deleteNotice, setDeleteNotice] = useState<{ orderId: string; text: string } | null>(null);
+
   const deleteMutation = useMutation({
     mutationFn: (id: string) => softDeleteAdminOrder(id),
-    onSuccess: () => {
-      setSelectedOrderId(null);
+    onMutate: () => setDeleteNotice(null),
+    onSuccess: (result, id) => {
       void refetch();
+      if (result.cancelPending) {
+        setDeleteNotice({
+          orderId: id,
+          text: result.detail || 'Отмена отправлена в 1С. Заказ можно будет скрыть после подтверждения.',
+        });
+        return;
+      }
+      setSelectedOrderId(null);
     },
   });
 
@@ -573,8 +584,14 @@ export default function AdminOrdersPage() {
                   </div>
                 </div>
                 {deleteMutation.isError ? (
-                  <p className="text-sm text-red-600">
-                    Не удалось удалить заказ. Проверьте права или сначала закройте/отмените заказ.
+                  <p className="text-sm text-red-600" role="alert">
+                    {getFriendlyErrorMessage(deleteMutation.error) ||
+                      'Не удалось удалить заказ. Проверьте права или сначала закройте/отмените заказ.'}
+                  </p>
+                ) : null}
+                {deleteNotice?.orderId === selectedOrder.id ? (
+                  <p className="text-sm text-amber-700" role="status">
+                    {deleteNotice.text}
                   </p>
                 ) : null}
               </div>

@@ -377,6 +377,14 @@ class OrderListCreateView(APIView):
                     order.items.count(),
                 )
 
+                if not is_online_payment:
+                    # Оплата в магазине — paid=false при оформлении: операция журнала 1С
+                    # фиксируется в этой же транзакции. Online уходит в 1С один раз
+                    # с paid=true только после подтверждения оплаты (платёжный сервис).
+                    from .tasks import enqueue_order_sync
+
+                    enqueue_order_sync(order.pk, paid=False)
+
         except InsufficientStockError:
             if cache_key:
                 cache.delete(cache_key)
@@ -390,16 +398,6 @@ class OrderListCreateView(APIView):
             )
 
         send_order_notifications.delay(order.id)
-
-        from .tasks import enqueue_order_sync
-
-        order_pk = order.id
-
-        def _enqueue_onec():
-            # Сначала paid=false; для online после оплаты Сбера уйдёт paid=true
-            enqueue_order_sync(order_pk, paid=False)
-
-        transaction.on_commit(_enqueue_onec)
 
         response_data = OrderSerializer(order).data
         # SEC-006: plaintext guest token только в ответе создания (не в БД, не в логах).
@@ -730,6 +728,21 @@ class OrderCancelView(APIView):
             customer_may_cancel_order,
         )
 
+        if not order.is_terminal() and order.cancel_request_status == Order.CANCEL_REQUEST_PENDING:
+            # Повторный запрос: отмена уже принята и ждёт подтверждения 1С.
+            return Response(
+                {**OrderSerializer(order).data, "code": "cancel_pending"},
+                status=status.HTTP_202_ACCEPTED,
+            )
+        if not order.is_terminal() and order.cancel_request_status == Order.CANCEL_REQUEST_REJECTED:
+            return Response(
+                {
+                    "detail": "1С не подтвердила отмену заказа. Обратитесь в поддержку.",
+                    "code": "cancel_rejected",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
         if not customer_may_cancel_order(order):
             # FUNC-009: оплаченный / недопустимый статус
             from .services import order_has_successful_payment
@@ -755,6 +768,9 @@ class OrderCancelView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         serializer = OrderSerializer(order)
+        # 202 — отмена принята и ждёт подтверждения 1С (заказ ещё не отменён).
+        if order.cancel_request_status == Order.CANCEL_REQUEST_PENDING:
+            return Response({**serializer.data, "code": "cancel_pending"}, status=status.HTTP_202_ACCEPTED)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 

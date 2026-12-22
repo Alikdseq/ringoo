@@ -46,6 +46,17 @@ def _require_postgres():
         raise unittest.SkipTest("Requires PostgreSQL, got %s" % connection.vendor)
 
 
+def _close_thread_connections():
+    """Потоки теста открывают свои соединения; без закрытия тестовую БД нельзя удалить."""
+    if connection.vendor != "postgresql":
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        )
+
+
 def _base_order(*, qty: int = 1, reserved: int = 0, series_id: str = ""):
     n = Category.objects.count()
     cat = Category.objects.create(title="C", slug=f"pgc-{n}")
@@ -113,6 +124,7 @@ def _paid_bank_payload(payment: Payment) -> dict:
 class PostgresPaymentConcurrencyTests(TransactionTestCase):
     def setUp(self):
         _require_postgres()
+        self.addCleanup(_close_thread_connections)
 
     def test_two_parallel_sync_yield_single_paid(self):
         order, _, _ = _base_order()
@@ -245,6 +257,7 @@ class PostgresYooKassaConcurrencyTests(TransactionTestCase):
 
     def setUp(self):
         _require_postgres()
+        self.addCleanup(_close_thread_connections)
 
     def test_two_parallel_yk_sync_single_paid(self):
         from apps.payments.yookassa_service import sync_payment_from_yookassa
@@ -368,6 +381,7 @@ class PostgresYooKassaConcurrencyTests(TransactionTestCase):
 class PostgresStockConcurrencyTests(TransactionTestCase):
     def setUp(self):
         _require_postgres()
+        self.addCleanup(_close_thread_connections)
 
     def test_last_non_serial_unit_single_winner(self):
         _order, product, store = _base_order(qty=1, reserved=0)

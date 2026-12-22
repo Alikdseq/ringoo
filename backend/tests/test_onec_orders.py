@@ -59,7 +59,7 @@ class _FakeHTTPResponse:
 @override_settings(
     ONE_C_API_ENABLED=True,
     ONE_C_ORDER_SYNC_ENABLED=True,
-    ONE_C_API_BASE_URL="http://example.test/razrab/hs",
+    ONE_C_API_BASE_URL="https://example.test/razrab/hs",
 )
 class OneCOrdersSyncTests(TestCase):
     def setUp(self):
@@ -94,7 +94,8 @@ class OneCOrdersSyncTests(TestCase):
             phone=kwargs.get("phone", "+79991234567"),
             delivery_type=Order.DELIVERY_PICKUP,
             store=self.store,
-            payment_type=Order.PAYMENT_ONLINE,
+            payment_type=kwargs.get("payment_type", Order.PAYMENT_CASH),
+            payment_status=kwargs.get("payment_status", Order.PAYMENT_STATUS_UNPAID),
             total_amount=Decimal("5500.00"),
             status=Order.STATUS_NEW,
         )
@@ -108,13 +109,14 @@ class OneCOrdersSyncTests(TestCase):
             item_total=Decimal("5500.00"),
             onec_product_code="00-00034618",
             onec_series_id=kwargs.get("series_id", ""),
+            source_store=self.store,
         )
         return order
 
     def _client(self):
         return OneCClient(
             enabled=True,
-            base_url="http://example.test/razrab/hs",
+            base_url="https://example.test/razrab/hs",
             username="u",
             password="p",
         )
@@ -130,10 +132,11 @@ class OneCOrdersSyncTests(TestCase):
         delivery.save()
         self.assertEqual(resolve_warehouse_id(delivery), WH_A)
 
-    def test_register_parses_client_id(self):
+    def test_register_parses_partner_id(self):
+        """Инструкция: ответ регистрации — {"partnerId", "created"}; сохраняется partnerId (UUID)."""
         user = User.objects.create_user(phone="79001110001", password="pass12345")
         UserProfile.objects.create(user=user, first_name="Иван", last_name="Иванов")
-        body = json.dumps({"ClientId": CLIENT_ID, "created": True}).encode()
+        body = json.dumps({"partnerId": CLIENT_ID, "created": True}).encode()
         with patch.object(
             OneCClient,
             "_http_open",
@@ -143,72 +146,149 @@ class OneCOrdersSyncTests(TestCase):
         user.refresh_from_db()
         self.assertEqual(result.partner_id, CLIENT_ID)
 
-    def test_guest_timeout_marks_pending_review_no_auto_retry(self):
+    def test_guest_timeout_rechecked_by_identical_registration_replay(self):
+        """
+        Этап 2: тайм-аут регистрации гостя больше не уводит заказ в ручную сверку.
+        registrate — «найти или создать» по ФИО и телефону, поэтому результат проверяется
+        повтором ИДЕНТИЧНОГО запроса по расписанию (не сразу, не слепо). Заказ в 1С не
+        отправляется, пока partnerId неизвестен.
+        """
+        from apps.orders.models import OneCOperation
+        from integrations.onec.orders import OneCOrderSyncError
+
         order = self._order()
         api = MagicMock()
         api.register_partner.side_effect = OneCClientError("timeout", status_code=None)
-        result = sync_order_to_onec(order.pk, paid=False, client=api)
-        self.assertFalse(result.get("ok"))
+        with self.assertRaises(OneCOrderSyncError) as ctx:
+            sync_order_to_onec(order.pk, paid=False, client=api)
+        self.assertTrue(ctx.exception.retryable)
         order.refresh_from_db()
-        self.assertEqual(order.onec_sync_status, Order.ONEC_SYNC_PENDING_REVIEW)
+        self.assertEqual(order.onec_sync_status, Order.ONEC_SYNC_PENDING)
         api.create_or_update_order.assert_not_called()
-        # повтор без force не шлёт регистрацию снова
+        reg = OneCOperation.objects.get(kind=OneCOperation.KIND_REGISTER_PARTNER, order=order)
+        self.assertEqual(reg.status, OneCOperation.STATUS_UNCERTAIN)
+        self.assertTrue(reg.ambiguous)
+        self.assertIsNotNone(reg.next_attempt_at)
+
+        # До срока проверки повтор не отправляется (нет «шторма» повторов).
         api2 = MagicMock()
         again = sync_order_to_onec(order.pk, paid=False, client=api2)
         self.assertTrue(again.get("skipped"))
         api2.register_partner.assert_not_called()
 
-    def test_guest_http_500_no_unsafe_retry(self):
+        # Срок наступил: тот же запрос → 1С находит контрагента (200, created=false) → заказ уходит.
+        OneCOperation.objects.filter(order=order).update(next_attempt_at=None)
+        api3 = MagicMock()
+        api3.register_partner.return_value = {"partnerId": CLIENT_ID, "created": False, "http_status": 200}
+        api3.create_or_update_order.return_value = {
+            "orderId": str(order.pk),
+            "documentId": DOC_ORDER,
+            "documentNumber": "N-1",
+            "documentType": "ЗаказКлиента",
+            "created": True,
+            "posted": False,
+            "http_status": 201,
+        }
+        done = sync_order_to_onec(order.pk, paid=False, client=api3)
+        self.assertTrue(done["ok"])
+        self.assertEqual(api.register_partner.call_args, api3.register_partner.call_args)
+        api3.create_or_update_order.assert_called_once()
+        order.refresh_from_db()
+        self.assertEqual(order.onec_client_id, CLIENT_ID)
+        self.assertEqual(order.onec_sync_status, Order.ONEC_SYNC_SYNCED)
+
+    def test_guest_http_500_limited_retry_without_order_send(self):
+        """
+        Инструкция (таблица ошибок): 500 — повтор с задержкой.
+        Ранее 500 при регистрации гостя переводил заказ в pending_review; теперь
+        заказ ждёт повтора по расписанию журнала, заказ в 1С не отправляется.
+        """
+        from apps.orders.models import OneCOperation
+        from integrations.onec.orders import OneCOrderSyncError
+
         order = self._order()
         api = MagicMock()
         api.register_partner.side_effect = OneCClientError("500", status_code=500)
-        result = sync_order_to_onec(order.pk, paid=False, client=api)
-        self.assertFalse(result.get("ok"))
+        with self.assertRaises(OneCOrderSyncError) as ctx:
+            sync_order_to_onec(order.pk, paid=False, client=api)
+        self.assertTrue(ctx.exception.retryable)
         order.refresh_from_db()
-        self.assertEqual(order.onec_sync_status, Order.ONEC_SYNC_PENDING_REVIEW)
+        self.assertEqual(order.onec_sync_status, Order.ONEC_SYNC_PENDING)
+        self.assertEqual(order.onec_sync_claim, "")
         api.create_or_update_order.assert_not_called()
+        create_op = OneCOperation.objects.get(kind=OneCOperation.KIND_CREATE_ORDER, order=order)
+        self.assertEqual(create_op.status, OneCOperation.STATUS_RETRY)
+        self.assertEqual(create_op.attempts, 0)
+        self.assertEqual(create_op.last_error_code, "waiting_registration")
 
-    def test_sync_paid_false_then_true_same_order_id(self):
-        order = self._order()
-        user = User.objects.create_user(phone="79001110002", password="pass12345")
+    def _user_with_partner(self, phone):
+        user = User.objects.create_user(phone=phone, password="pass12345")
         user.onec_partner_id = CLIENT_ID
         user.save(update_fields=["onec_partner_id"])
-        order.user = user
+        return user
+
+    def test_online_order_sent_once_after_payment(self):
+        """
+        Инструкция: online-заказ отправляется только после подтверждённой оплаты
+        и один раз с paid=true (ранее: сначала paid=false, затем paid=true).
+        """
+        order = self._order(payment_type=Order.PAYMENT_ONLINE)
+        order.user = self._user_with_partner("79001110002")
         order.save(update_fields=["user"])
 
-        captured = []
-
-        def fake_create(payload):
-            captured.append(dict(payload))
-            if not payload["paid"]:
-                return {
-                    "orderId": payload["orderId"],
-                    "documentType": "ЗаказКлиента",
-                    "documentId": DOC_ORDER,
-                    "documentNumber": "0000-000123",
-                    "created": True,
-                    "posted": False,
-                    "http_status": 201,
-                }
-            return {
-                "orderId": payload["orderId"],
-                "documentType": "РеализацияТоваровУслуг",
-                "documentId": DOC_SALE,
-                "documentNumber": "0000-000124",
-                "created": True,
-                "posted": True,
-                "http_status": 201,
-            }
-
         api = MagicMock()
-        api.create_or_update_order.side_effect = fake_create
-        r1 = sync_order_to_onec(order.pk, paid=False, client=api)
-        self.assertTrue(r1["ok"])
-        r2 = sync_order_to_onec(order.pk, paid=True, client=api)
-        self.assertTrue(r2["ok"])
-        self.assertEqual(captured[0]["orderId"], captured[1]["orderId"])
-        self.assertEqual(captured[0]["items"], captured[1]["items"])
-        self.assertEqual(captured[0]["warehouseId"], WH_A)
+        early = sync_order_to_onec(order.pk, paid=False, client=api)
+        self.assertEqual(early["reason"], "online_awaiting_payment")
+        not_confirmed = sync_order_to_onec(order.pk, paid=True, client=api)
+        self.assertEqual(not_confirmed["reason"], "online_payment_not_confirmed")
+        api.create_or_update_order.assert_not_called()
+
+        Order.objects.filter(pk=order.pk).update(payment_status=Order.PAYMENT_STATUS_PAID)
+        api.create_or_update_order.side_effect = lambda payload: {
+            "orderId": payload["orderId"],
+            "documentType": "РеализацияТоваровУслуг",
+            "documentId": DOC_SALE,
+            "documentNumber": "0000-000124",
+            "created": True,
+            "posted": True,
+            "http_status": 201,
+        }
+        result = sync_order_to_onec(order.pk, paid=True, client=api)
+        self.assertTrue(result["ok"])
+        sent = api.create_or_update_order.call_args[0][0]
+        self.assertIs(sent["paid"], True)
+        self.assertEqual(sent["warehouseId"], WH_A)
+        again = sync_order_to_onec(order.pk, paid=True, client=api)
+        self.assertEqual(again["reason"], "already_synced")
+        self.assertEqual(api.create_or_update_order.call_count, 1)
+        order.refresh_from_db()
+        self.assertEqual(order.onec_sync_status, Order.ONEC_SYNC_PAID)
+        self.assertTrue(order.onec_paid)
+
+    def test_in_store_order_not_resent_after_till_payment(self):
+        """Инструкция: оплата в магазине — paid=false при оформлении; после кассы повторно не отправлять."""
+        order = self._order()
+        order.user = self._user_with_partner("79001110003")
+        order.save(update_fields=["user"])
+        api = MagicMock()
+        api.create_or_update_order.side_effect = lambda payload: {
+            "orderId": payload["orderId"],
+            "documentType": "ЗаказКлиента",
+            "documentId": DOC_ORDER,
+            "documentNumber": "0000-000123",
+            "created": True,
+            "posted": False,
+            "http_status": 201,
+        }
+        self.assertTrue(sync_order_to_onec(order.pk, paid=False, client=api)["ok"])
+        Order.objects.filter(pk=order.pk).update(payment_status=Order.PAYMENT_STATUS_PAID)
+        again = sync_order_to_onec(order.pk, paid=True, client=api)
+        self.assertTrue(again.get("skipped"))
+        self.assertEqual(api.create_or_update_order.call_count, 1)
+        order.refresh_from_db()
+        self.assertEqual(order.onec_sync_status, Order.ONEC_SYNC_SYNCED)
+        self.assertFalse(order.onec_paid)
+        self.assertFalse(order.onec_posted)
 
     def test_missing_document_id_not_synced(self):
         order = self._order()

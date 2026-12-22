@@ -514,14 +514,47 @@ ONE_C_ORDER_SYNC_ENABLED = os.getenv("ONE_C_ORDER_SYNC_ENABLED", "").strip().low
 # Store.onec_warehouse_id выбранного магазина заказа. Переменная сохранена
 # только для совместимости env и не используется в sync.
 ONE_C_DEFAULT_WAREHOUSE_ID = os.getenv("ONE_C_DEFAULT_WAREHOUSE_ID", "").strip()
-# Аддитивное расширение payload: pickupStore + sourceWarehouseId на строках
-# и блок reserveAllocations. По умолчанию ВЫКЛ — включать только после
-# подтверждения специалиста 1С (не меняет смысл верхнего warehouseId).
+# Не используется: по инструкции 1С (Ringoo_1C_API_v2) reserveAllocations и
+# sourceWarehouseId обязательны всегда. Переменная оставлена для совместимости env.
 ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED = os.getenv(
     "ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED", ""
 ).strip().lower() in ("1", "true", "yes", "on")
-# Ограниченные повторы при сети/500 (не для 400/409/422).
+# Не используется: число повторов ограничено возрастом операции (ONE_C_OPERATION_MAX_AGE_HOURS).
 ONE_C_ORDER_SYNC_MAX_ATTEMPTS = int(os.getenv("ONE_C_ORDER_SYNC_MAX_ATTEMPTS", "5"))
+# Аренда операции журнала 1С (сек): после истечения воркер считается упавшим,
+# операция возвращается в очередь как неоднозначная (проверка повтором того же JSON).
+ONE_C_SYNC_CLAIM_STALE_SECONDS = int(os.getenv("ONE_C_SYNC_CLAIM_STALE_SECONDS", "900"))
+# Журнал операций 1С: экспоненциальная задержка с jitter; временные сбои повторяются
+# автоматически до ONE_C_OPERATION_MAX_AGE_HOURS, затем — требует вмешательства.
+ONE_C_RETRY_BASE_SECONDS = int(os.getenv("ONE_C_RETRY_BASE_SECONDS", "30"))
+ONE_C_RETRY_MAX_SECONDS = int(os.getenv("ONE_C_RETRY_MAX_SECONDS", "1800"))
+ONE_C_RETRY_CONFIG_MAX_SECONDS = int(os.getenv("ONE_C_RETRY_CONFIG_MAX_SECONDS", "3600"))
+ONE_C_UNCERTAIN_RECHECK_SECONDS = int(os.getenv("ONE_C_UNCERTAIN_RECHECK_SECONDS", "120"))
+ONE_C_OPERATION_MAX_AGE_HOURS = int(os.getenv("ONE_C_OPERATION_MAX_AGE_HOURS", "72"))
+ONE_C_BAD_RESPONSE_LIMIT = int(os.getenv("ONE_C_BAD_RESPONSE_LIMIT", "5"))
+# Диспетчер (Celery Beat): операций за проход и серия временных отказов, после которой проход прерывается.
+ONE_C_DISPATCH_BATCH = int(os.getenv("ONE_C_DISPATCH_BATCH", "20"))
+ONE_C_DISPATCH_FAILURE_BREAKER = int(os.getenv("ONE_C_DISPATCH_FAILURE_BREAKER", "3"))
+ONE_C_DISPATCH_INTERVAL_SECONDS = int(os.getenv("ONE_C_DISPATCH_INTERVAL_SECONDS", "60"))
+ONE_C_ALERT_OPEN_AGE_SECONDS = int(os.getenv("ONE_C_ALERT_OPEN_AGE_SECONDS", "3600"))
+# Без включённого обмена задача сразу завершается (одна проверка флагов).
+CELERY_BEAT_SCHEDULE["onec-operations-dispatch"] = {
+    "task": "apps.orders.tasks.dispatch_onec_operations_task",
+    "schedule": float(ONE_C_DISPATCH_INTERVAL_SECONDS),
+}
+# Сверка зависших/неотправленных заказов (Celery Beat). По умолчанию ВЫКЛ.
+# Обрабатываются только заказы с created_at >= ONE_C_RECONCILE_SINCE (ISO 8601);
+# без даты сверка ничего не делает — исторические заказы не переотправляются.
+ONE_C_RECONCILE_ENABLED = os.getenv("ONE_C_RECONCILE_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+ONE_C_RECONCILE_SINCE = os.getenv("ONE_C_RECONCILE_SINCE", "").strip()
+ONE_C_RECONCILE_BATCH = int(os.getenv("ONE_C_RECONCILE_BATCH", "50"))
+ONE_C_RECONCILE_QUIET_SECONDS = int(os.getenv("ONE_C_RECONCILE_QUIET_SECONDS", "900"))
+ONE_C_RECONCILE_INTERVAL_SECONDS = int(os.getenv("ONE_C_RECONCILE_INTERVAL_SECONDS", "600"))
+if ONE_C_RECONCILE_ENABLED:
+    CELERY_BEAT_SCHEDULE["onec-orders-reconcile"] = {
+        "task": "apps.orders.tasks.reconcile_onec_orders_task",
+        "schedule": float(ONE_C_RECONCILE_INTERVAL_SECONDS),
+    }
 # Входящий webhook 1С → сайт (X-OneC-Token). Пусто = endpoint закрыт (503).
 # Синоним env: ONEC_INCOMING_TOKEN.
 ONE_C_INCOMING_TOKEN = os.getenv("ONE_C_INCOMING_TOKEN", "").strip() or os.getenv("ONEC_INCOMING_TOKEN", "").strip()

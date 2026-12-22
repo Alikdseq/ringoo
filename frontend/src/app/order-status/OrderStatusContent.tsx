@@ -31,6 +31,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
+import { CancelRequestNotice } from '@/components/orders/CancelRequestNotice';
 import { cn } from '@/lib/theme/utils';
 import { RINGOO_WHATSAPP_URL, ringooWhatsAppUrl } from '@/lib/contacts';
 
@@ -705,6 +706,14 @@ function OrderStatusInner() {
                         Написать в поддержку
                       </a>
                     </Button>
+                  </div>
+                  <div className="mt-3 space-y-2">
+                    {cancelMutation.isError && (
+                      <p className="text-sm text-red-600" role="alert">
+                        {getFriendlyErrorMessage(cancelMutation.error)}
+                      </p>
+                    )}
+                    <CancelRequestNotice status={order.cancel_request_status} />
                   </div>
                 </div>
               </div>

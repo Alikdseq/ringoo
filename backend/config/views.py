@@ -56,12 +56,23 @@ def health_check(request):
             ops = {
                 "payments_needs_review": Payment.objects.filter(status=Payment.STATUS_NEEDS_REVIEW).count(),
                 "orders_onec_error": Order.objects.filter(onec_sync_status=Order.ONEC_SYNC_ERROR).count(),
+                "orders_onec_pending_review": Order.objects.filter(
+                    onec_sync_status=Order.ONEC_SYNC_PENDING_REVIEW
+                ).count(),
                 "orders_stale_new_online_30m": Order.objects.filter(
                     payment_type=Order.PAYMENT_ONLINE,
                     status=Order.STATUS_NEW,
                     created_at__lt=timezone.now() - timedelta(minutes=30),
                 ).count(),
             }
+            try:
+                from integrations.onec.operations import operations_health
+
+                onec = operations_health()
+                onec.pop("by_status", None)
+                ops["onec_operations"] = onec
+            except Exception:
+                ops["onec_operations_error"] = True
             try:
                 from apps.backups.models import BackupArchive
 

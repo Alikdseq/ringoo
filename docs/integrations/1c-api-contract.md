@@ -1,14 +1,15 @@
 # Контракт HTTP API 1С:УТ 11 для сайта Ringoo
 
-**Статус:** этап B — каталог, регистрация и заказы (SiteOrders) на стороне сайта.  
-**Дата:** 4 декабря 2026 (дополнение: распределение резервов, v1 — feature flag).
+**Статус:** каталог, регистрация и заказы (SiteOrders) на стороне сайта.  
+**Источник контракта:** инструкция специалиста 1С `Ringoo_1C_API_v2.docx`. При расхождении приоритет у инструкции.  
+**Дата:** 21 декабря 2026 (заказы и регистрация приведены к инструкции v2).
 
 Базовый URL публикации: `{SERVER}/razrab/hs/`  
 Переменные окружения сервера сайта:
 
 | Переменная | Назначение |
 | --- | --- |
-| `ONE_C_API_BASE_URL` | Базовый адрес без завершающего слэша, напр. `https://SERVER/razrab/hs` |
+| `ONE_C_API_BASE_URL` | Базовый адрес без завершающего слэша, напр. `https://SERVER/razrab/hs`. Регистрация и заказы — **только HTTPS** |
 | `ONE_C_LOGIN` | Логин пользователя API 1С (предпочтительно) |
 | `ONE_C_PASSWORD` | Пароль (только env сервера; сменить, если светился в документах) |
 | `ONE_C_API_USER` / `ONE_C_API_PASSWORD` | Синонимы (этап 1) |
@@ -16,13 +17,18 @@
 | `ONE_C_API_ENABLED` | `true` только для явных запросов из backend |
 | `ONE_C_SYNC_PARTNER_ON_REGISTER` | Не включать в production без согласования |
 | `ONE_C_ORDER_SYNC_ENABLED` | Асинхронная отправка заказов в 1С |
-| `ONE_C_DEFAULT_WAREHOUSE_ID` | Устарело: не используется для sync; `warehouseId` = `Store.onec_warehouse_id` выбранного магазина |
-| `ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED` | Аддитивные поля распределения резервов (`pickupStore`, `sourceWarehouseId`, `reserveAllocations`). **По умолчанию выкл.** Включать только после подтверждения специалиста 1С |
-| `ONE_C_ORDER_SYNC_MAX_ATTEMPTS` | Лимит повторов при сети/500 |
+| `ONE_C_DEFAULT_WAREHOUSE_ID` | Устарело: не используется; `warehouseId` = `Store.onec_warehouse_id` магазина выдачи |
+| `ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED` | Не используется: `reserveAllocations` и `sourceWarehouseId` обязательны по инструкции |
+| `ONE_C_ORDER_SYNC_MAX_ATTEMPTS` | Лимит технических повторов (сеть, 500, 502–504) |
+| `ONE_C_SYNC_CLAIM_STALE_SECONDS` | Через сколько секунд захват отправки считается зависшим (900) |
+| `ONE_C_RECONCILE_ENABLED` / `ONE_C_RECONCILE_SINCE` | Сверка зависших заказов (Celery Beat); только заказы не старше даты `SINCE` |
+| `ONE_C_RECONCILE_BATCH` / `ONE_C_RECONCILE_QUIET_SECONDS` / `ONE_C_RECONCILE_INTERVAL_SECONDS` | Размер пачки, «тихий» период, интервал сверки |
 
-Не использовать `/ut11_test/hs/` и не смешивать UUID из разных баз. Хост сервера не выдумывать — подтвердить у Алана/администратора 1С.
+Не использовать `/ut11_test/hs/` и не смешивать UUID из разных баз. Хост сервера не выдумывать — подтвердить у администратора 1С.
 
-Авторизация: **HTTP Basic**. Кодировка UTF-8.
+Авторизация: **HTTP Basic**, только с сервера, только по HTTPS. Заголовки JSON-методов:
+`Content-Type: application/json; charset=utf-8`, `Accept: application/json`.
+Перед разбором ответа проверяются HTTP-код и `Content-Type`; HTML или пустое тело не разбирается.
 
 ---
 
@@ -33,7 +39,7 @@
 | Категории | `GET` | `CatalogFolders/folders` | XML |
 | Товары, цены, остатки | `GET` | `CatalogProducts/products` | XML |
 | Регистрация покупателя | `POST` | `SiteRegistration/registrate` | JSON |
-| Заказ / оплата | `POST` | `SiteOrders/orders` | JSON |
+| Заказ | `POST` | `SiteOrders/orders` | JSON |
 | Отмена заказа | `POST` | `SiteOrders/orders/cancel` | JSON |
 
 ### 1.1. Категории / товары
@@ -42,153 +48,89 @@
 
 ### 1.2. Регистрация покупателя
 
-Тело JSON: `lastName`, `firstName`, `middleName`, `phone`.
+Тело JSON: `lastName`, `firstName`, `middleName` (только если есть), `phone`.
+Телефон нормализуется по правилу 1С: убрать разделители; 10 цифр → `7` + цифры; 11 цифр с ведущей `8` → `7`.
+ФИО гостя из одного слова не делится — отправка блокируется с причиной.
 
-Успех `201`/`200`:
+Успех `201` (создан) / `200` (найден):
 
 ```json
-{ "ClientId": "<uuid>", "created": true }
+{ "partnerId": "<uuid>", "created": true }
 ```
 
-Сайт сохраняет `ClientId` в `users_user.onec_partner_id` и/или `orders_order.onec_client_id`.  
-`partnerId` принимается только как совместимость со старыми ответами.  
-После таймаута — `pending_review`, автоповтор запрещён.
+- `partnerId` сохраняется в `users_user.onec_partner_id` / `orders_order.onec_client_id` и переиспользуется.
+- При сохранённом `partnerId` повторная регистрация не выполняется; внутренний ID пользователя не отправляется.
+- Параллельная регистрация одного пользователя блокируется (Redis-lock без блокировки строки во время HTTP).
+- Тайм-аут/сеть → `pending_review` (результат в 1С неизвестен), без автоповтора. 500/502–504 → ограниченный повтор.
 
-### 1.3. Заказы (`SiteOrders/orders`) — базовый (legacy) формат
+### 1.3. Заказы (`SiteOrders/orders`)
+
+Ровно эти поля (других не отправляем — `pickupStore`, `contractVersion`, `colorLabel` и т. п. запрещены):
 
 ```json
 {
   "orderId": "<uuid заказа сайта>",
   "orderNumber": "ORD-…",
-  "orderDate": "2026-10-25T14:00:00+03:00",
+  "orderDate": "2026-12-19T16:30:01+03:00",
   "warehouseId": "<uuid склада магазина выдачи>",
-  "ClientId": "<uuid контрагента>",
-  "paid": false,
+  "ClientId": "<partnerId>",
+  "paid": true,
   "items": [
     {
-      "productCode": "00-00034618",
-      "quantity": 1,
-      "amount": 5500.00,
-      "seriesId": "<uuid или null>"
-    }
-  ]
-}
-```
-
-- `amount` — сумма **всей строки**, не цена единицы.
-- Разные серии одного товара — отдельные строки с `quantity=1`.
-- **`warehouseId` (верхний уровень)** = `Store.onec_warehouse_id` **магазина выдачи** (`Order.store`). Это точка получения покупателем, **не** обязательно единственный склад резерва.
-- Онлайн: сначала `paid=false`, после оплаты — тот же payload с `paid=true` (из снимка).
-- Наличные / при получении: `paid=false`.
-- Снимок payload без `paid` хранится в `Order.onec_payload_snapshot`.
-- Повторы с тем же `orderId`; `400`/`409`/`422` без бесконечных ретраев.
-
-Ответ успеха: `documentId`, `documentNumber`, `documentType`, `created`, `posted`.
-
-### 1.3.1. Распределение резервов (аддитивный контракт v1)
-
-Включается только при `ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED=true` **после согласования с 1С**.  
-Пока флаг выкл., Ringoo отправляет только legacy-формат выше.
-
-**Смысл полей:**
-
-| Поле | Смысл |
-| --- | --- |
-| `warehouseId` (корень) | Склад **магазина выдачи** (как в legacy). Не заменять на tech-sklad. |
-| `pickupStore` | Явное описание магазина выдачи: `storeSlug`, `storeName`, `warehouseId` (= корню). |
-| `items[].orderItemId` | Стабильный UUID строки `OrderItem` на сайте. |
-| `items[].sourceStoreSlug` | Slug склада/магазина, где создан резерв. |
-| `items[].sourceWarehouseId` | `Store.onec_warehouse_id` источника резерва. |
-| `reserveAllocations[]` | Агрегат по `(productCode, seriesId, sourceWarehouseId)` для сверки. |
-| `contractVersion` | Константа `orders-reserve-allocations-v1`. |
-
-**Правила:**
-
-1. Одна исходная позиция корзины при split-резерве становится **несколькими** `OrderItem` / строками `items` — по одному источнику.
-2. Сумма `items[].quantity` = сумма `reserveAllocations[].reservedQuantity`.
-3. Нельзя объединять разные источники в одну складскую строку.
-4. Пустой / отсутствующий `onec_warehouse_id` у источника → заказ **не** отправляется в 1С (blocked).
-5. Автоматические документы перемещения Ringoo **не** создаёт.
-6. Физический остаток магазина выдачи **не** увеличивается до фактического поступления (учёт на стороне сайта: `transfer_state`).
-7. Повторная отправка (`paid` transition / retry) использует **снимок** — то же распределение.
-8. Отмена: `{ "orderId", "paid" }` без пересборки allocations; локально резерв снимается с каждого `source_store`.
-9. Старые заказы без `source_store`: источник = магазин выдачи (backfill миграции 0014).
-10. Изменение состава заказа после создания **не** поддерживается на сайте — только отмена / новый заказ.
-
-**Пример: выдача Ватутина, резерв 3 + 2:**
-
-```json
-{
-  "orderId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-  "orderNumber": "ORD-20261204-demo",
-  "orderDate": "2026-12-04T12:00:00+03:00",
-  "warehouseId": "<WAREHOUSE-VATUTINA>",
-  "ClientId": "<client-uuid>",
-  "paid": false,
-  "contractVersion": "orders-reserve-allocations-v1",
-  "pickupStore": {
-    "storeSlug": "vatutina-33",
-    "storeName": "Ватутина, 33",
-    "warehouseId": "<WAREHOUSE-VATUTINA>"
-  },
-  "items": [
-    {
-      "productCode": "00-00034618",
-      "quantity": 3,
-      "amount": 3000.00,
-      "seriesId": null,
-      "orderItemId": "<uuid-item-1>",
-      "sourceStoreSlug": "vatutina-33",
-      "sourceWarehouseId": "<WAREHOUSE-VATUTINA>"
-    },
-    {
-      "productCode": "00-00034618",
+      "orderItemId": "<uuid строки>",
+      "productCode": "00-00000031",
       "quantity": 2,
-      "amount": 2000.00,
+      "amount": 4000,
       "seriesId": null,
-      "orderItemId": "<uuid-item-2>",
-      "sourceStoreSlug": "tech-sklad",
-      "sourceWarehouseId": "<WAREHOUSE-TECH>"
+      "sourceWarehouseId": "<uuid склада резерва строки>"
     }
   ],
   "reserveAllocations": [
     {
-      "productCode": "00-00034618",
-      "seriesId": null,
-      "sourceStoreSlug": "vatutina-33",
-      "sourceWarehouseId": "<WAREHOUSE-VATUTINA>",
-      "reservedQuantity": 3,
-      "orderItemIds": ["<uuid-item-1>"]
-    },
-    {
-      "productCode": "00-00034618",
-      "seriesId": null,
-      "sourceStoreSlug": "tech-sklad",
-      "sourceWarehouseId": "<WAREHOUSE-TECH>",
+      "orderItemIds": ["<uuid строки>"],
+      "productCode": "00-00000031",
       "reservedQuantity": 2,
-      "orderItemIds": ["<uuid-item-2>"]
+      "seriesId": null,
+      "sourceWarehouseId": "<uuid склада резерва строки>"
     }
   ]
 }
 ```
 
-**Инструкция для специалиста 1С:**
+- `orderDate` — Москва, `YYYY-MM-DDTHH:mm:ss+03:00`, без миллисекунд.
+- `items` — 1…500 строк. `productCode` — код 1С строки заказа как есть (дефисы, ведущие нули), ≤ 50 символов; код цвета не подставляется. Если код сопоставленного цвета отличается от кода строки — отправка блокируется с диагностикой.
+- `quantity` > 0, ≤ 999999, до 3 знаков; строки с `seriesId` (IMEI) — `quantity = 1`.
+- `amount` — сумма всей строки после скидок, 0…999999999, до 2 знаков.
+- `seriesId` — UUID или `null`; `sourceWarehouseId` — UUID фактического склада резерва строки (без подстановок).
+- `reserveAllocations` — группы по (`productCode`, `seriesId`, `sourceWarehouseId`); каждая строка ровно в одной группе; `reservedQuantity` = сумма `quantity` строк группы.
+- Нарушение любого правила → заказ `blocked` с причиной, запрос в 1С не выполняется.
 
-1. Принимать верхний `warehouseId` / `pickupStore` как **точку выдачи**, не как единственный склад резерва.
-2. Резерв/списание номенклатуры вести по `items[].sourceWarehouseId` (или по `reserveAllocations`).
-3. Не создавать автоперемещение из tech-sklad в Ватутину по этому API.
-4. Идемпотентность по `orderId` сохранить; при повторе с тем же `orderId` не создавать второй документ.
-5. Отмена — по `SiteOrders/orders/cancel` с тем же `orderId`.
-6. Ответ Ringoo без изменения: `documentId`, `documentNumber`, `documentType`, `created`, `posted`.
-7. Пока обработка новых полей на стороне 1С не готова — флаг на сайте **оставить выключенным**.
+**Момент отправки:**
+
+- Онлайн-оплата: один раз, только после подтверждённой оплаты, `paid=true`. До оплаты не отправляется.
+- Оплата в магазине (наличные/карта при получении): при оформлении, `paid=false`. После оплаты на кассе заказ повторно **не** отправляется, `paid` не меняется.
+- В `Order.onec_payload_snapshot` хранится точный отправленный JSON (включая `paid`). Технический повтор отправляет его без изменений (тот же `orderId`, дата, порядок строк, allocations).
+
+**Ответ успеха:** `orderId`, `documentType`, `documentId`, `documentNumber`, `created`, `posted`.
+
+- `orderId` должен совпасть с отправленным; `documentType` — `РеализацияТоваровУслуг` при `paid=true`, `ЗаказКлиента` при `paid=false`; `documentId` — UUID.
+- `created=false` — документ уже был создан (идемпотентный повтор) — успех.
+- `posted=false` — документ не проведён; это нормально и считается успехом.
+- Несовпадение или неполный ответ → `pending_review`, реквизиты документа не перезаписываются.
 
 ### 1.4. Отмена
 
 ```json
-{ "orderId": "<uuid>", "paid": false }
+{ "orderId": "<исходный orderId>", "paid": false }
 ```
 
-`paid` = последнее принятое состояние документа. Возврат денег отдельно.
+- `paid` — исходное значение из снимка (с каким документ создан в 1С), не текущая оплата.
+- Успех только при `cancelled=true` или `alreadyCancelled=true` **и** совпадении `orderId` (и `documentId`, если он сохранён).
+- `409` → `pending_review`, без автоповторов; покупателю отмена не подтверждается (`cancel_request_status=rejected`). Отменённый заказ повторно в 1С не создаётся.
+- Пока создание заказа выполняется или его результат неизвестен, отмена ждёт: сначала повтор того же JSON создания выясняет судьбу документа, затем отменяется найденный документ (запоздавший запрос не «оживит» заказ).
+- Если запрос создания ещё не уходил в 1С, отмена выполняется сразу локально (документа в 1С нет).
+- Пока 1С не подтвердила отмену, заказ на сайте остаётся активным с `cancel_request_status=pending`, резерв не снимается; после `cancelled`/`alreadyCancelled` заказ закрывается как отменённый и резерв снимается ровно один раз.
+- Возврат денег — отдельная операция, к отмене в 1С не относится.
 
 ### 1.5. Остатки (импорт каталога) vs резерв сайта
 
@@ -197,22 +139,72 @@
 - Доступно для новых заказов: `max(0, quantity - reserved_quantity)` по складу.
 - Нельзя складывать «резерв 1С» и «резерв Ringoo» в одно поле без отдельного контракта.
 
+### 1.6. Ошибки HTTP
+
+| Код | Поведение сайта (операция журнала) |
+| --- | --- |
+| 400 / 422 | `rejected` (заказ `error`), без автоповтора — отказ 1С по данным |
+| 401 / 403 / 405 / 415, 404 с HTML/пустым телом | `retry_wait` с длинной задержкой (до `ONE_C_RETRY_CONFIG_MAX_SECONDS`): ошибка конфигурации/доступа; после исправления обмен продолжается сам, алерт по возрасту операции |
+| 404 с JSON `error` | `needs_attention`: объект не найден (для отмены — сверить `orderId`/`paid`) |
+| 409 | `needs_attention` (заказ `pending_review`), без автоповтора |
+| 429 | `retry_wait` с экспоненциальной задержкой |
+| 500 / 502 / 503 / 504 | `uncertain`: 1С могла выполнить запрос — повтор того же JSON с задержкой |
+| Тайм-аут / сеть | `uncertain`: повтор того же JSON (1С вернёт существующий документ) |
+| 2xx без JSON / пустой / некорректный / не тот Content-Type | `uncertain`, повтор того же JSON; после `ONE_C_BAD_RESPONSE_LIMIT` подряд — `needs_attention` |
+
+Временные ошибки повторяются с экспоненциальной задержкой и jitter, пока операция моложе
+`ONE_C_OPERATION_MAX_AGE_HOURS`; затем — `needs_attention` (код `*_exhausted`).
+
+Текст ошибки 1С с персональными данными в БД не сохраняется. Authorization и пароли не логируются.
+
 ---
 
 ## 2. Поведение сайта
 
-1. После создания заказа — Celery `sync_order_to_onec_task(paid=false)`.
-2. После `Payment.status=paid` — `sync_order_to_onec_task(paid=true)`.
-3. После отмены заказа — `cancel_order_in_onec_task`.
+1. Оплата в магазине: в транзакции оформления создаётся операция `create_order` (paid=false).
+2. Онлайн: только в транзакции подтверждения оплаты (Сбер / ЮKassa) — операция `create_order` (paid=true).
+3. Отмена на сайте — операция `cancel_order` (см. 1.4).
 4. Недоступность 1С не блокирует оформление на сайте.
-5. Фискализация и callback от 1С — вне scope фазы B.
-6. Распределение резервов (v1) уходит в payload только при включённом `ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED`.
+5. Входящие события 1С об оплате меняют `payment_status`, но не `onec_paid` и не вызывают повторную отправку.
+6. Мониторинг: `python manage.py onec_orders_report` (только чтение, раздел `operations`), `report_ops_alerts` (needs_attention, rejected/failed, просроченные аренды, слишком старые незавершённые операции), `/health/ops` (`onec_operations`).
+7. Ручное решение после сверки в 1С: Django admin «Операции обмена с 1С» (повторить сохранённый запрос / закрыть как решённую) или `python manage.py onec_order_retry --order-number … [--cancel] --confirm`.
+
+## 2.1. Журнал операций (`orders_onec_operation`)
+
+Каждый запрос в 1С — строка `OneCOperation` с уникальным `business_key`
+(`create_order:<order>`, `cancel_order:<order>`, `register_partner:user:<user>`,
+`register_partner:order:<order>` для гостя). Строка создаётся в транзакции бизнес-события
+(outbox), отправка — после commit (`process_onec_operation_task`) и страховочно —
+Celery Beat `dispatch_onec_operations_task` каждые `ONE_C_DISPATCH_INTERVAL_SECONDS`.
+
+- Снимок запроса (`request_payload`) фиксируется до HTTP и при повторах не меняется.
+- Отправка — под арендой строки (`lease_token`, `lease_until`), HTTP вне транзакций БД.
+  Параллельные воркеры и повторная доставка задач не отправляют второй запрос.
+- Воркер погиб под арендой → по истечении аренды операция возвращается в очередь как
+  неоднозначная (`uncertain`) и проверяется повтором того же запроса.
+- Состояние — в PostgreSQL; Redis/Celery только транспорт: при потере брокера операции
+  подбирает диспетчер.
+- Статусы: `pending`, `in_progress`, `retry_wait`, `uncertain`, `succeeded`, `rejected`,
+  `failed` (запрос нельзя построить — данные сайта), `needs_attention`, `skipped`.
+- Сверка (`ONE_C_RECONCILE_ENABLED`) только ставит недостающие операции (потерянное событие,
+  локально отменённый заказ с документом в 1С); в 1С ходит диспетчер.
+
+## 2.2. Что требуется от специалиста 1С (нельзя автоматизировать без API)
+
+1. Метод чтения состояния заказа по `orderId` (есть ли документ, его `documentId`, тип,
+   `paid`, отменён/выдан/пробит чек). Без него нельзя обнаружить документ, о котором сайт
+   ничего не знает, и проверить состояние без повторной отправки.
+2. Структурированный код причины 409 (выдан / чек / расхождение / черновик) — чтобы
+   безопасные случаи закрывать автоматически.
+3. Подтверждение семантики 404 для отмены (не найден `orderId` vs не совпал `paid`).
+4. Подтверждение, что параллельные одинаковые `registrate` не создают двух контрагентов.
+5. Поиск контрагента по `partnerId`/телефону (проверка сохранённого UUID).
 
 ---
 
 ## 3. Внешние блокеры до реальных POST
 
-- [ ] Подтверждён полный URL тестовой публикации `/razrab/hs/`
+- [ ] Подтверждён полный URL тестовой публикации `/razrab/hs/` (HTTPS)
 - [ ] UUID складов магазинов → `Store.onec_warehouse_id` для каждой точки
 - [ ] Секреты только в env; пароль из старой инструкции сменён
 - [ ] Явное разрешение на тестовые POST регистрации/заказов
@@ -228,7 +220,7 @@ python manage.py import_onec_catalog \
   --products ../integration1CandKassa/Товары.xml
 
 # Тесты без сети:
-python manage.py test tests.test_onec_http tests.test_onec_orders tests.test_onec_catalog
+python manage.py test tests.test_onec_http tests.test_onec_orders tests.test_onec_contract_v2 tests.test_onec_stage2_automation tests.test_onec_catalog
 ```
 
 Не запускать `--apply` и реальные POST заказов на production без dry-run и согласования.

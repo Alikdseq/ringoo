@@ -197,6 +197,15 @@ class OrderAdminUpdateView(RetrieveUpdateAPIView):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            if instance.cancel_request_status == Order.CANCEL_REQUEST_PENDING:
+                # Заказ не скрываем, пока 1С не подтвердит отмену (иначе отказ 1С потеряется).
+                return Response(
+                    {
+                        "detail": "Отмена отправлена в 1С. Заказ можно будет скрыть после подтверждения.",
+                        "code": "cancel_pending",
+                    },
+                    status=status.HTTP_202_ACCEPTED,
+                )
 
         instance.admin_deleted_at = timezone.now()
         instance.save(update_fields=["admin_deleted_at", "updated_at"])

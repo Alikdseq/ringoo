@@ -38,6 +38,7 @@ import {
   paymentStatusLabel,
   paymentTypeLabel,
 } from '@/lib/orders/status-labels';
+import { CancelRequestNotice } from '@/components/orders/CancelRequestNotice';
 import { OrderItemProductRating } from '@/components/orders/OrderItemProductRating';
 
 function formatDate(date: string): string {
@@ -250,6 +251,7 @@ function OrderDetail({
               {cancelError}
             </p>
           )}
+          <CancelRequestNotice status={order.cancel_request_status} />
           <Button asChild variant="outline">
             <a
               className="inline-flex items-center gap-2"

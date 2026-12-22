@@ -68,16 +68,18 @@ class PartnerEnqueueTests(TestCase):
             first_name="Иван",
             last_name="Тестов",
         )
+        # Клиент 1С возвращает partnerId (UUID) по инструкции; алиас ClientId больше не принимается.
+        partner_id = "8a1f6a0e-1111-4c2d-9e3f-0123456789ab"
         mock_client = MagicMock()
         mock_client.register_partner.return_value = {
-            "ClientId": "guid-partner-1",
+            "partnerId": partner_id,
             "created": True,
         }
 
         first = register_user_in_onec(user, client=mock_client)
         self.assertFalse(first.skipped)
         user.refresh_from_db()
-        self.assertEqual(user.onec_partner_id, "guid-partner-1")
+        self.assertEqual(user.onec_partner_id, partner_id)
 
         second = register_user_in_onec(user, client=mock_client)
         self.assertTrue(second.skipped)

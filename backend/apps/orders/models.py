@@ -351,6 +351,24 @@ class Order(models.Model):
         help_text="Исходный запрос (кроме paid) для идемпотентных повторов и перехода paid=true",
     )
 
+    # Отмена заказа, уже переданного в 1С: заказ остаётся активным (резерв не снят),
+    # пока 1С не подтвердит cancelled/alreadyCancelled.
+    CANCEL_REQUEST_NONE = ""
+    CANCEL_REQUEST_PENDING = "pending"
+    CANCEL_REQUEST_REJECTED = "rejected"
+    CANCEL_REQUEST_CHOICES = [
+        (CANCEL_REQUEST_NONE, "—"),
+        (CANCEL_REQUEST_PENDING, "Отмена ожидает подтверждения 1С"),
+        (CANCEL_REQUEST_REJECTED, "1С отклонила отмену"),
+    ]
+    cancel_request_status = models.CharField(
+        max_length=16,
+        choices=CANCEL_REQUEST_CHOICES,
+        blank=True,
+        default=CANCEL_REQUEST_NONE,
+        verbose_name="Запрос отмены",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Дата создания")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Дата обновления")
 
@@ -655,8 +673,115 @@ class OneCInboundEvent(models.Model):
         verbose_name_plural = "Входящие события 1С"
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["processing_result", "created_at"]),
+            models.Index(fields=["processing_result", "created_at"], name="orders_onec_process_7c1a2b_idx"),
         ]
 
     def __str__(self):
         return f"{self.event_id} ({self.processing_result})"
+
+
+class OneCOperation(models.Model):
+    """
+    Журнал исходящих операций сайт → 1С (регистрация, создание заказа, отмена).
+
+    Источник истины состояния обмена (не Redis): строка создаётся в той же транзакции,
+    что и бизнес-изменение; обработка — по аренде (lease) с повторами по next_attempt_at.
+    business_key уникален: одна бизнес-операция — одна строка.
+    """
+
+    KIND_REGISTER_PARTNER = "register_partner"
+    KIND_CREATE_ORDER = "create_order"
+    KIND_CANCEL_ORDER = "cancel_order"
+    KIND_CHOICES = [
+        (KIND_REGISTER_PARTNER, "Регистрация покупателя"),
+        (KIND_CREATE_ORDER, "Создание заказа"),
+        (KIND_CANCEL_ORDER, "Отмена заказа"),
+    ]
+
+    STATUS_PENDING = "pending"
+    STATUS_IN_PROGRESS = "in_progress"
+    STATUS_RETRY = "retry_wait"
+    STATUS_UNCERTAIN = "uncertain"
+    STATUS_SUCCEEDED = "succeeded"
+    STATUS_REJECTED = "rejected"
+    STATUS_FAILED = "failed"
+    STATUS_ATTENTION = "needs_attention"
+    STATUS_SKIPPED = "skipped"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Ожидает отправки"),
+        (STATUS_IN_PROGRESS, "Выполняется"),
+        (STATUS_RETRY, "Ожидает следующей попытки"),
+        (STATUS_UNCERTAIN, "Ожидает проверки результата"),
+        (STATUS_SUCCEEDED, "Подтверждена 1С"),
+        (STATUS_REJECTED, "Отклонена 1С по бизнес-правилам"),
+        (STATUS_FAILED, "Завершена с подтверждённой ошибкой"),
+        (STATUS_ATTENTION, "Требует внешнего вмешательства"),
+        (STATUS_SKIPPED, "Не требуется"),
+    ]
+    ACTIVE_STATUSES = (STATUS_PENDING, STATUS_RETRY, STATUS_UNCERTAIN)
+    OPEN_STATUSES = (STATUS_PENDING, STATUS_IN_PROGRESS, STATUS_RETRY, STATUS_UNCERTAIN)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=32, choices=KIND_CHOICES, verbose_name="Тип операции")
+    business_key = models.CharField(max_length=128, unique=True, verbose_name="Бизнес-ключ")
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="onec_operations",
+        verbose_name="Заказ",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        # История обмена сохраняется после удаления пользователя (cleanup_deactivated_users).
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="onec_operations",
+        verbose_name="Пользователь",
+    )
+    params = models.JSONField(default=dict, blank=True, verbose_name="Параметры операции")
+    request_payload = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="Снимок запроса",
+        help_text="Точный JSON первой отправки; повторы отправляют его без изменений",
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True)
+    attempts = models.PositiveIntegerField(default=0, verbose_name="HTTP-попыток")
+    ambiguous = models.BooleanField(
+        default=False,
+        verbose_name="Был неоднозначный результат",
+        help_text="Тайм-аут/обрыв/5xx: 1С могла выполнить запрос",
+    )
+    next_attempt_at = models.DateTimeField(null=True, blank=True, verbose_name="Следующая попытка")
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    lease_token = models.CharField(max_length=40, blank=True, default="")
+    lease_until = models.DateTimeField(null=True, blank=True)
+    last_http_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    last_error_code = models.CharField(max_length=64, blank=True, default="")
+    last_error = models.CharField(max_length=512, blank=True, default="")
+    result = models.JSONField(default=dict, blank=True, verbose_name="Подтверждённый ответ 1С")
+    recoveries = models.PositiveIntegerField(default=0, verbose_name="Восстановлений после сбоя")
+    last_checked_at = models.DateTimeField(null=True, blank=True, verbose_name="Последняя сверка")
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "orders_onec_operation"
+        verbose_name = "Операция обмена с 1С"
+        verbose_name_plural = "Операции обмена с 1С"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "next_attempt_at"], name="orders_onec_op_due_idx"),
+            models.Index(fields=["kind", "status"], name="orders_onec_op_kind_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.kind} {self.business_key} ({self.status})"
+
+    @property
+    def is_open(self) -> bool:
+        return self.status in self.OPEN_STATUSES

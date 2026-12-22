@@ -17,6 +17,7 @@ import base64
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -31,27 +32,59 @@ logger = logging.getLogger(__name__)
 _MAX_ONEC_RESPONSE_BYTES = 20 * 1024 * 1024
 
 
-class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Запрещает redirect на другой host (снижение SSRF при скомпрометированном/ошибочном 1С)."""
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-    def __init__(self, allowed_netloc: str):
+
+def is_onec_uuid(value: Any) -> bool:
+    return isinstance(value, str) and bool(_UUID_RE.match(value))
+
+
+def _is_json_content_type(content_type: str) -> bool:
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    return ctype == "application/json" or ctype.endswith("+json")
+
+
+class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Запрещает redirect на другой host/схему и любой redirect POST (Authorization не уходит дальше)."""
+
+    def __init__(self, allowed_netloc: str, allowed_scheme: str = ""):
         super().__init__()
         self._allowed = (allowed_netloc or "").lower()
+        self._scheme = (allowed_scheme or "").lower()
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new_host = (urlparse(newurl).netloc or "").lower()
+        if req.get_method() == "POST":
+            raise urllib.error.URLError("1C redirect for POST blocked")
+        parsed = urlparse(newurl)
+        new_host = (parsed.netloc or "").lower()
         if not new_host or new_host != self._allowed:
             raise urllib.error.URLError(f"1C redirect to foreign host blocked ({new_host!r})")
+        if self._scheme and (parsed.scheme or "").lower() != self._scheme:
+            raise urllib.error.URLError("1C redirect to another scheme blocked")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class OneCClientError(Exception):
-    """Ошибка клиента 1С (сеть, HTTP, разбор ответа)."""
+    """Ошибка клиента 1С (сеть, HTTP, разбор ответа).
 
-    def __init__(self, message: str, *, status_code: int | None = None, body: str = ""):
+    status_code=None — тайм-аут/сеть (результат операции в 1С неизвестен).
+    onec_error — текст поля "error" из JSON-ответа 1С (может содержать ПДн; не логировать).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        body: str = "",
+        content_type: str = "",
+        onec_error: str = "",
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
+        self.content_type = content_type
+        self.onec_error = onec_error
 
 
 @dataclass(frozen=True)
@@ -157,8 +190,17 @@ class OneCClient:
         Открывает HTTP с запретом redirect на чужой host.
         Вынесено методом для unit-тестов (patch OneCClient._http_open).
         """
-        opener = urllib.request.build_opener(_SameHostRedirectHandler(urlparse(self.base_url).netloc))
+        parsed = urlparse(self.base_url)
+        opener = urllib.request.build_opener(_SameHostRedirectHandler(parsed.netloc, parsed.scheme))
         return opener.open(request, timeout=self.timeout)
+
+    def _require_https(self) -> None:
+        """Basic Authorization к методам сайта — только по HTTPS (инструкция 1С)."""
+        if (urlparse(self.base_url).scheme or "").lower() != "https":
+            raise OneCClientError(
+                "ONE_C_API_BASE_URL должен использовать https:// для регистрации и заказов",
+                status_code=400,
+            )
 
     def request(
         self,
@@ -205,6 +247,11 @@ class OneCClient:
             except Exception:  # noqa: BLE001
                 body = b""
             text = body.decode("utf-8", errors="replace")[:2000]
+            err_ctype = ""
+            try:
+                err_ctype = (exc.headers.get("Content-Type") or "") if exc.headers else ""
+            except Exception:  # noqa: BLE001
+                err_ctype = ""
             logger.warning(
                 "1C HTTP %s %s → %s (body_len=%s)",
                 method.upper(),
@@ -216,6 +263,8 @@ class OneCClient:
                 self._public_http_message(exc.code, path),
                 status_code=exc.code,
                 body=text,
+                content_type=err_ctype,
+                onec_error=self._extract_onec_error(text, err_ctype),
             ) from exc
         except TimeoutError as exc:
             logger.warning("1C timeout %s %s", method.upper(), path)
@@ -234,12 +283,18 @@ class OneCClient:
                 self._public_http_message(status, path),
                 status_code=status,
                 body=text,
+                content_type=ctype,
+                onec_error=self._extract_onec_error(text, ctype),
             )
 
         if expect_json and not raw.strip():
             raise OneCClientError("Пустой JSON-ответ от 1С", status_code=status)
 
-        return status, raw, ctype or ("application/json" if expect_json else "application/xml")
+        return (
+            status,
+            raw,
+            ctype or ("application/json" if expect_json else "application/xml"),
+        )
 
     @staticmethod
     def _public_http_message(code: int, path: str) -> str:
@@ -252,6 +307,9 @@ class OneCClient:
             409: "Конфликт состояния в 1С",
             422: "Неверные ссылки или данные в 1С",
             500: "Внутренняя ошибка 1С",
+            502: "Временный сбой шлюза 1С",
+            503: "Сервис 1С временно недоступен",
+            504: "Тайм-аут шлюза 1С",
         }
         base = hints.get(code, f"HTTP {code} от 1С")
         return f"{base} ({path})"
@@ -284,6 +342,72 @@ class OneCClient:
             )
         return text
 
+    @staticmethod
+    def _extract_onec_error(text: str, content_type: str) -> str:
+        """Поле "error" из JSON-тела ошибки; HTML/пустое тело не разбирается."""
+        if not text or not _is_json_content_type(content_type):
+            return ""
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            return ""
+        if isinstance(data, dict) and isinstance(data.get("error"), str):
+            return data["error"][:500]
+        return ""
+
+    def _request_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """
+        POST JSON к методу сайта: только HTTPS; HTTP-код и Content-Type
+        проверяются до разбора JSON. Ответ без application/json не разбирается.
+        """
+        self._require_https()
+        status, raw, ctype = self.request(
+            "POST",
+            path,
+            payload=payload,
+            accept="application/json",
+        )
+        if not _is_json_content_type(ctype):
+            raise OneCClientError(
+                f"Ответ 1С не JSON (Content-Type: {ctype or 'нет'}) ({path})",
+                status_code=status,
+                content_type=ctype,
+            )
+        text = raw.decode("utf-8", errors="replace")
+        if not text.strip():
+            raise OneCClientError(
+                f"Пустой JSON-ответ от 1С ({path})",
+                status_code=status,
+                content_type=ctype,
+            )
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise OneCClientError(
+                f"Некорректный JSON в ответе 1С ({path})",
+                status_code=status,
+                body=text[:2000],
+                content_type=ctype,
+            ) from exc
+        if not isinstance(data, dict):
+            raise OneCClientError(
+                f"Некорректная структура ответа 1С ({path})",
+                status_code=status,
+                body=text[:500],
+                content_type=ctype,
+            )
+        if "error" in data:
+            raise OneCClientError(
+                f"1С вернула ошибку в ответе HTTP {status} ({path})",
+                status_code=status,
+                body=text[:2000],
+                content_type=ctype,
+                onec_error=str(data.get("error") or "")[:500],
+            )
+        data = dict(data)
+        data["http_status"] = status
+        return data
+
     def register_partner(
         self,
         *,
@@ -292,73 +416,43 @@ class OneCClient:
         phone: str,
         middle_name: str = "",
     ) -> dict[str, Any]:
+        """
+        POST SiteRegistration/registrate. middleName можно пропустить — пустое не передаём.
+        Ответ: {"partnerId": UUID, "created": bool}; 201 — создан, 200 — найден.
+        """
         last_name = (last_name or "").strip()
         first_name = (first_name or "").strip()
         middle_name = (middle_name or "").strip()
         phone = (phone or "").strip()
-        if not last_name or not first_name:
+        if not last_name or not first_name or not phone:
             raise OneCClientError(
-                "Для регистрации в 1С нужны фамилия и имя",
+                "Для регистрации в 1С нужны фамилия, имя и телефон",
                 status_code=400,
             )
-        payload = {
-            "lastName": last_name,
-            "firstName": first_name,
-            "middleName": middle_name,
-            "phone": phone,
-        }
-        status, raw, _ = self.request(
-            "POST",
-            self.endpoints.registration,
-            payload=payload,
-            accept="application/json",
-            expect_json=True,
-        )
-        text = raw.decode("utf-8", errors="replace")
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError as exc:
+        payload: dict[str, Any] = {"lastName": last_name, "firstName": first_name}
+        if middle_name:
+            payload["middleName"] = middle_name
+        payload["phone"] = phone
+        data = self._request_json(self.endpoints.registration, payload)
+        status = data["http_status"]
+        partner_id = data.get("partnerId")
+        if not is_onec_uuid(partner_id):
             raise OneCClientError(
-                "Ответ регистрации 1С не JSON",
+                "В ответе регистрации 1С нет корректного partnerId (UUID)",
                 status_code=status,
-                body=text[:2000],
-            ) from exc
-        if not isinstance(data, dict):
-            raise OneCClientError(
-                "Некорректная структура ответа регистрации 1С",
-                status_code=status,
-                body=text[:500],
             )
-        if data.get("error"):
-            raise OneCClientError(
-                str(data.get("error")),
-                status_code=status,
-                body=text[:2000],
-            )
-        client_id = str(data.get("ClientId") or data.get("partnerId") or "").strip()
-        if not client_id:
-            raise OneCClientError(
-                "В ответе 1С нет ClientId",
-                status_code=status,
-                body=text[:2000],
-            )
+        created = data.get("created")
+        if not isinstance(created, bool):
+            created = status == 201
         return {
-            "ClientId": client_id,
-            "partnerId": client_id,
-            "created": bool(data.get("created", status == 201)),
+            "partnerId": partner_id,
+            "created": created,
             "http_status": status,
-            "raw": data,
         }
 
     def create_or_update_order(self, payload: dict[str, Any]) -> dict[str, Any]:
-        status, raw, _ = self.request(
-            "POST",
-            self.endpoints.orders,
-            payload=payload,
-            accept="application/json",
-            expect_json=True,
-        )
-        return self._parse_orders_json(status, raw, context="SiteOrders/orders")
+        """POST SiteOrders/orders — тело передаётся без изменений (технический повтор)."""
+        return self._request_json(self.endpoints.orders, payload)
 
     def cancel_order(
         self,
@@ -366,38 +460,8 @@ class OneCClient:
         order_id: str,
         paid: bool,
     ) -> dict[str, Any]:
-        payload = {"orderId": str(order_id).strip(), "paid": bool(paid)}
-        status, raw, _ = self.request(
-            "POST",
-            self.endpoints.orders_cancel,
-            payload=payload,
-            accept="application/json",
-            expect_json=True,
-        )
-        return self._parse_orders_json(status, raw, context="SiteOrders/orders/cancel")
-
-    def _parse_orders_json(self, status: int, raw: bytes, *, context: str) -> dict[str, Any]:
-        text = raw.decode("utf-8", errors="replace")
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise OneCClientError(
-                f"Ответ {context} не JSON",
-                status_code=status,
-                body=text[:2000],
-            ) from exc
-        if not isinstance(data, dict):
-            raise OneCClientError(
-                f"Некорректная структура ответа {context}",
-                status_code=status,
-                body=text[:500],
-            )
-        if data.get("error"):
-            raise OneCClientError(
-                str(data.get("error")),
-                status_code=status,
-                body=text[:2000],
-            )
-        data = dict(data)
-        data["http_status"] = status
-        return data
+        """POST SiteOrders/orders/cancel с исходными orderId и paid."""
+        if not isinstance(paid, bool):
+            raise OneCClientError("paid для отмены должен быть boolean", status_code=400)
+        payload = {"orderId": str(order_id).strip(), "paid": paid}
+        return self._request_json(self.endpoints.orders_cancel, payload)

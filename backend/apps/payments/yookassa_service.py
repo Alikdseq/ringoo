@@ -609,7 +609,6 @@ def sync_payment_from_yookassa(
             def _after_paid():
                 from apps.cart.checkout_clear import clear_cart_after_successful_payment
                 from apps.orders.models import Order as OrderModel
-                from apps.orders.tasks import enqueue_order_sync
 
                 try:
                     clear_cart_after_successful_payment(OrderModel.objects.get(pk=order_pk))
@@ -618,8 +617,11 @@ def sync_payment_from_yookassa(
                         "cart_clear_failed order_id=%s after yookassa paid",
                         order_pk,
                     )
-                enqueue_order_sync(order_pk, paid=True)
 
+            from apps.orders.tasks import enqueue_order_sync
+
+            # Операция журнала 1С (paid=true) фиксируется в транзакции оплаты (outbox).
+            enqueue_order_sync(order_pk, paid=True)
             transaction.on_commit(_after_paid)
             return locked
 

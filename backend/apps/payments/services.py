@@ -373,7 +373,6 @@ def apply_late_payment_policy(payment_id, *, client: SberEcomClient | None = Non
                 def _after_paid_revive():
                     from apps.cart.checkout_clear import clear_cart_after_successful_payment
                     from apps.orders.models import Order as OrderModel
-                    from apps.orders.tasks import enqueue_order_sync
 
                     try:
                         clear_cart_after_successful_payment(OrderModel.objects.get(pk=order_pk))
@@ -382,8 +381,11 @@ def apply_late_payment_policy(payment_id, *, client: SberEcomClient | None = Non
                             "Cart clear failed after late-payment revive order=%s",
                             order_pk,
                         )
-                    enqueue_order_sync(order_pk, paid=True)
 
+                from apps.orders.tasks import enqueue_order_sync
+
+                # Операция журнала 1С фиксируется в транзакции оплаты (outbox).
+                enqueue_order_sync(order_pk, paid=True)
                 transaction.on_commit(_after_paid_revive)
             return payment
 
@@ -625,15 +627,17 @@ def sync_payment_from_bank(
             def _after_paid():
                 from apps.cart.checkout_clear import clear_cart_after_successful_payment
                 from apps.orders.models import Order as OrderModel
-                from apps.orders.tasks import enqueue_order_sync
 
                 try:
                     clear_cart_after_successful_payment(OrderModel.objects.get(pk=order_pk))
                 except Exception:
                     logger.exception("Cart clear failed after Sber paid order=%s", order_pk)
-                # Переход paid=false → paid=true тем же orderId и составом
-                enqueue_order_sync(order_pk, paid=True)
 
+            from apps.orders.tasks import enqueue_order_sync
+
+            # Online-заказ уходит в 1С впервые и единственный раз — с paid=true после оплаты;
+            # операция журнала фиксируется в этой же транзакции (outbox).
+            enqueue_order_sync(order_pk, paid=True)
             transaction.on_commit(_after_paid)
             return locked
 

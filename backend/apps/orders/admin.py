@@ -10,7 +10,7 @@ from django.http import HttpResponse
 
 from apps.audit.services import log_admin_action
 
-from .models import ManagerRating, OneCInboundEvent, Order, OrderItem
+from .models import ManagerRating, OneCInboundEvent, OneCOperation, Order, OrderItem
 
 
 class OrderItemInline(admin.TabularInline):
@@ -82,7 +82,9 @@ class OrderAdmin(admin.ModelAdmin):
         "onec_last_error",
         "onec_synced_at",
         "onec_sync_attempts",
+        "onec_sync_claim",
         "onec_payload_snapshot",
+        "cancel_request_status",
     )
     inlines = [OrderItemInline]
     actions = ["action_set_status_confirmed", "action_export_csv"]
@@ -125,6 +127,8 @@ class OrderAdmin(admin.ModelAdmin):
             except (OrderTransitionError, OrderCancelError) as exc:
                 messages.error(request, getattr(exc, "message", str(exc)))
                 return
+            if locked.cancel_request_status == Order.CANCEL_REQUEST_PENDING:
+                messages.warning(request, "Отмена отправлена в 1С: заказ закроется после подтверждения 1С.")
             obj.status = locked.status
             log_admin_action(
                 request,
@@ -305,3 +309,73 @@ class OneCInboundEventAdmin(admin.ModelAdmin):
         "created_at",
     )
     ordering = ("-created_at",)
+
+
+@admin.register(OneCOperation)
+class OneCOperationAdmin(admin.ModelAdmin):
+    """Журнал обмена с 1С: только просмотр и решения после сверки в 1С."""
+
+    list_display = (
+        "kind",
+        "order",
+        "user",
+        "status",
+        "attempts",
+        "ambiguous",
+        "last_http_status",
+        "last_error_code",
+        "next_attempt_at",
+        "created_at",
+    )
+    list_filter = ("kind", "status", "ambiguous", "last_error_code")
+    search_fields = ("business_key", "order__order_number", "last_error_code")
+    raw_id_fields = ("order", "user")
+    readonly_fields = [f.name for f in OneCOperation._meta.fields]
+    ordering = ("-created_at",)
+    actions = ["action_reopen", "action_mark_resolved"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.action(description="Повторить сохранённый запрос без изменений (после сверки в 1С)")
+    def action_reopen(self, request, queryset):
+        from integrations.onec.operations import reopen_operation
+
+        done = 0
+        for op in queryset.exclude(status__in=(OneCOperation.STATUS_SUCCEEDED, OneCOperation.STATUS_IN_PROGRESS)):
+            reopen_operation(op, note=f"admin:{request.user.pk}")
+            done += 1
+            log_admin_action(
+                request,
+                action="onec_operation_reopened",
+                model_name="orders.OneCOperation",
+                object_id=str(op.pk),
+                object_repr=op.business_key,
+                changes={},
+            )
+        self.message_user(request, f"Возвращено в очередь: {done}")
+
+    @admin.action(description="Закрыть как решённую вручную в 1С (без отправки)")
+    def action_mark_resolved(self, request, queryset):
+        from integrations.onec.operations import resolve_operation_manually
+
+        qs = queryset.filter(
+            status__in=(OneCOperation.STATUS_ATTENTION, OneCOperation.STATUS_REJECTED, OneCOperation.STATUS_FAILED)
+        )
+        done = 0
+        for op in qs:
+            if not resolve_operation_manually(op.pk):
+                continue
+            done += 1
+            log_admin_action(
+                request,
+                action="onec_operation_resolved",
+                model_name="orders.OneCOperation",
+                object_id=str(op.pk),
+                object_repr=op.business_key,
+                changes={"status": {"old": op.status, "new": OneCOperation.STATUS_SKIPPED}},
+            )
+        self.message_user(request, f"Закрыто вручную: {done}")

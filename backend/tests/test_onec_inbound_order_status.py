@@ -185,6 +185,8 @@ class OneCInboundOrderStatusTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.order.refresh_from_db()
         self.assertEqual(self.order.payment_status, Order.PAYMENT_STATUS_PAID)
+        # Инструкция 1С: оплата на кассе не меняет paid документа и не переотправляет заказ.
+        self.assertFalse(self.order.onec_paid)
 
     def test_card_on_pickup_payment(self):
         self.order.payment_type = Order.PAYMENT_CARD_ON_DELIVERY

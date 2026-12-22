@@ -21,4 +21,11 @@ Set-Location backend
 python manage.py test tests.test_stage5_concurrency_postgres tests.test_concurrency_postgres -v 2
 ```
 
+Журнал операций 1С (порядок блокировок Order → OneCOperation, skip_locked, отмена/выдача/
+внешняя отмена параллельно, удаление пользователя, предохранитель). Фейковая 1С, сеть не используется:
+
+```powershell
+python manage.py test tests.test_onec_operations_postgres -v 2
+```
+
 На SQLite эти тесты пропускаются и **не** считаются доказательством конкурентной безопасности.

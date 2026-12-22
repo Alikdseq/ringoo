@@ -290,14 +290,15 @@ class OneCRegistrationTests(TestCase):
         return user
 
     def test_saves_partner_id(self):
+        """Инструкция: 201 + {"partnerId", "created": true}; ранее тест принимал алиас ClientId."""
         user = self._user()
         client = OneCClient(
             enabled=True,
-            base_url="http://example.test/razrab/hs",
+            base_url="https://example.test/razrab/hs",
             username="u",
             password="p",
         )
-        body = json.dumps({"ClientId": "7d29c3b4-7d95-4e25-9dd9-4cb35c236b7c", "created": True}).encode()
+        body = json.dumps({"partnerId": "7d29c3b4-7d95-4e25-9dd9-4cb35c236b7c", "created": True}).encode()
 
         with patch.object(
             OneCClient,
@@ -311,11 +312,12 @@ class OneCRegistrationTests(TestCase):
         self.assertEqual(user.onec_partner_id, result.partner_id)
         self.assertEqual(user.onec_partner_status, User.ONEC_PARTNER_SYNCED)
 
-    def test_saves_legacy_partner_id_alias(self):
+    def test_found_partner_200_created_false(self):
+        """Инструкция: 200 + created=false — покупатель найден, partnerId сохраняется."""
         user = self._user(phone="79001112236")
         client = OneCClient(
             enabled=True,
-            base_url="http://example.test/razrab/hs",
+            base_url="https://example.test/razrab/hs",
             username="u",
             password="p",
         )
@@ -339,23 +341,50 @@ class OneCRegistrationTests(TestCase):
         self.assertTrue(result.skipped)
         client.register_partner.assert_not_called()
 
-    def test_timeout_marks_pending_review_no_retry(self):
+    def test_timeout_rechecked_later_by_identical_request(self):
+        """
+        Этап 2: тайм-аут → результат неизвестен; ручная сверка не нужна — registrate
+        идемпотентен по ФИО+телефону, проверка повтором того же запроса по расписанию.
+        Немедленный повторный вызов POST не шлёт.
+        """
+        from apps.orders.models import OneCOperation
+
         user = self._user(phone="79001112235")
         client = OneCClient(
             enabled=True,
-            base_url="http://example.test/razrab/hs",
+            base_url="https://example.test/razrab/hs",
             username="u",
             password="p",
         )
         with patch.object(OneCClient, "_http_open", side_effect=TimeoutError()):
             result = register_user_in_onec(user, client=client)
         user.refresh_from_db()
-        self.assertEqual(result.status, User.ONEC_PARTNER_PENDING_REVIEW)
-        self.assertEqual(user.onec_partner_status, User.ONEC_PARTNER_PENDING_REVIEW)
+        self.assertIsNone(result.partner_id)
+        self.assertFalse(result.skipped)
+        self.assertNotEqual(user.onec_partner_status, User.ONEC_PARTNER_PENDING_REVIEW)
         self.assertIsNone(user.onec_partner_id)
+        op = OneCOperation.objects.get(user=user, kind=OneCOperation.KIND_REGISTER_PARTNER)
+        self.assertEqual(op.status, OneCOperation.STATUS_UNCERTAIN)
+        sent = dict(op.request_payload)
 
-        # повтор без force не шлёт POST
+        # повтор до срока проверки не шлёт POST
         client2 = MagicMock()
         again = register_user_in_onec(user, client=client2)
         self.assertTrue(again.skipped)
         client2.register_partner.assert_not_called()
+
+        # срок наступил: тот же запрос (ФИО и телефон без изменений) → найден, partnerId сохранён
+        OneCOperation.objects.filter(pk=op.pk).update(next_attempt_at=None)
+        client3 = MagicMock()
+        client3.register_partner.return_value = {
+            "partnerId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "created": False,
+            "http_status": 200,
+        }
+        final = register_user_in_onec(user, client=client3)
+        self.assertEqual(final.partner_id, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+        kwargs = client3.register_partner.call_args.kwargs
+        self.assertEqual(
+            (kwargs["last_name"], kwargs["first_name"], kwargs["middle_name"], kwargs["phone"]),
+            (sent["lastName"], sent["firstName"], sent.get("middleName", ""), sent["phone"]),
+        )

@@ -22,6 +22,27 @@ from apps.payments.locks import EXPIRE_LOCK_KEY, RECONCILE_LOCK_KEY
 from apps.payments.models import Payment
 
 
+def _onec_operations_alerts(settings) -> dict:
+    """
+    Журнал обмена с 1С: требующие вмешательства, зависшие аренды и слишком старые
+    незавершённые операции (диспетчер не работает или 1С долго недоступна).
+    """
+    from integrations.onec.operations import operations_health
+
+    health = operations_health()
+    max_open_age = int(getattr(settings, "ONE_C_ALERT_OPEN_AGE_SECONDS", 3600) or 3600)
+    return {
+        "onec_operations_needs_attention": health["needs_attention"],
+        "onec_operations_rejected_or_failed": health["rejected_or_failed"],
+        "onec_operations_expired_leases": health["expired_leases"],
+        "onec_operations_uncertain": health["uncertain"],
+        "onec_operations_open": health["open"],
+        "onec_operations_oldest_open_age_seconds": health["oldest_open_age_seconds"],
+        "onec_operations_open_too_old": health["oldest_open_age_seconds"] > max_open_age,
+        "onec_last_success_at": health["last_success_at"],
+    }
+
+
 class Command(BaseCommand):
     help = "Report payments needs_review, 1C errors, stale online orders, lock presence"
 
@@ -72,6 +93,7 @@ class Command(BaseCommand):
             "orders_onec_pending_review": Order.objects.filter(
                 onec_sync_status=Order.ONEC_SYNC_PENDING_REVIEW
             ).count(),
+            **_onec_operations_alerts(settings),
             "orders_stale_new_online": Order.objects.filter(
                 payment_type=Order.PAYMENT_ONLINE,
                 status=Order.STATUS_NEW,
@@ -86,6 +108,11 @@ class Command(BaseCommand):
             [
                 report["payments_needs_review"] > 0,
                 report["orders_onec_error"] > 0,
+                report["orders_onec_pending_review"] > 0,
+                report["onec_operations_needs_attention"] > 0,
+                report["onec_operations_rejected_or_failed"] > 0,
+                report["onec_operations_expired_leases"] > 0,
+                report["onec_operations_open_too_old"],
                 report["orders_stale_new_online"] > 0,
                 backup_failed > 0,
                 backup_stale,

@@ -55,6 +55,8 @@ def customer_may_cancel_order(order: Order) -> bool:
         return False
     if order.is_cancelled():
         return False
+    if order.cancel_request_status != Order.CANCEL_REQUEST_NONE:
+        return False
     if order_has_successful_payment(order):
         return False
     if order.payment_status == Order.PAYMENT_STATUS_PAID:
@@ -71,11 +73,15 @@ def cancel_order_and_release_stock(
     skip_onec_cancel: bool = False,
 ) -> Order:
     """
-    Единый путь отмены заказа (FUNC-002 / SEC-003):
-    status=closed + result=cancelled → release резерва → enqueue 1С cancel.
+    Единый путь отмены заказа (FUNC-002 / SEC-003).
 
-    Идемпотентно для уже отменённых.
-    skip_onec_cancel: отмена пришла из 1С — не слать SiteOrders/cancel обратно.
+    Документ заказа мог попасть в 1С → в журнале ставится операция отмены, заказ
+    остаётся активным с cancel_request_status=pending (резерв не снимается), пока
+    1С не подтвердит cancelled/alreadyCancelled; затем этот же путь вызывается
+    с skip_onec_cancel=True. Иначе: status=closed + result=cancelled → release резерва.
+
+    Идемпотентно для уже отменённых и для уже запрошенной отмены.
+    skip_onec_cancel: отмена пришла из 1С или подтверждена 1С — не слать cancel обратно.
     """
     locked = Order.objects.select_for_update().prefetch_related("items", "payments").get(pk=order.pk)
     was_active = not locked.is_cancelled()
@@ -83,6 +89,7 @@ def cancel_order_and_release_stock(
     if (
         was_active
         and not allow_paid
+        and locked.cancel_request_status != Order.CANCEL_REQUEST_PENDING
         and (order_has_successful_payment(locked) or locked.payment_status == Order.PAYMENT_STATUS_PAID)
     ):
         raise OrderCancelError(
@@ -90,10 +97,27 @@ def cancel_order_and_release_stock(
             code="paid_order_cancel_forbidden",
         )
 
+    if was_active and not skip_onec_cancel:
+        from integrations.onec.operations import CANCEL_BLOCKED, CANCEL_PENDING, request_onec_cancel
+
+        decision = request_onec_cancel(locked, reason=reason, allow_paid=allow_paid)
+        if decision == CANCEL_PENDING:
+            return locked
+        if decision == CANCEL_BLOCKED:
+            raise OrderCancelError(
+                "1С не подтвердила отмену заказа. Обратитесь в поддержку.",
+                code="onec_cancel_rejected",
+            )
+    elif was_active:
+        from integrations.onec.operations import on_order_cancelled_externally
+
+        on_order_cancelled_externally(locked)
+
     if was_active:
         locked.status = Order.STATUS_CLOSED
         locked.closure_result = Order.CLOSURE_CANCELLED
-        locked.save(update_fields=["status", "closure_result", "updated_at"])
+        locked.cancel_request_status = Order.CANCEL_REQUEST_NONE
+        locked.save(update_fields=["status", "closure_result", "cancel_request_status", "updated_at"])
         logger.info(
             "Order %s cancelled%s",
             locked.order_number,

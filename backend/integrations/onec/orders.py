@@ -1,404 +1,417 @@
 """
-Отправка заказов в 1С (POST SiteOrders/orders и /cancel).
+Отправка заказов в 1С (POST SiteOrders/orders и /cancel) по инструкции
+«Ringoo. Регистрация и передача заказов в 1С».
 
-Схема: paid=false при создании → paid=true после подтверждённой оплаты Сбера.
-Гостевые заказы: регистрация ClientId; при неопределённом результате — без автоповтора.
-HTTP к 1С выполняется вне длительных DB-транзакций.
+- Онлайн-оплата: один запрос с paid=true только после подтверждённой оплаты.
+- Оплата в магазине: paid=false при оформлении; после оплаты на кассе не отправляем.
+- Технический повтор — сохранённый JSON (onec_payload_snapshot) без изменений.
+- Отмена — исходные orderId и paid из снимка.
+- posted=false — нормальный успешный ответ (документ не проведён).
+HTTP к 1С выполняется вне DB-транзакций.
+Отправка, повторы и восстановление — через журнал операций (operations.py).
 """
 
 from __future__ import annotations
 
 import logging
 import re
-import uuid
-from decimal import Decimal
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
-from .client import OneCClient, OneCClientError
-from .registration import OneCRegistrationError, register_user_in_onec
+from .client import OneCClient, OneCClientError, is_onec_uuid
 from .url_utils import OneCBaseUrlError, normalize_onec_base_url
 
 logger = logging.getLogger(__name__)
 
-# Для SiteOrders повтор с тем же orderId безопасен (идемпотентность 1С).
-_ORDER_RETRYABLE_STATUS = {500, 502, 503, 504}
-# Таймаут/обрыв: операция могла выполниться — повтор orderId допустим; регистрация — нет.
-_FATAL_STATUS = {400, 401, 403, 404, 409, 422}
+MOSCOW_TZ = ZoneInfo("Europe/Moscow")
+
+# Таблица ошибок инструкции: 500, 502–504 — ограниченный повтор с задержкой.
+_TRANSIENT_STATUS = frozenset({500, 502, 503, 504})
+
+DOCUMENT_TYPE_SALE = "РеализацияТоваровУслуг"
+DOCUMENT_TYPE_CUSTOMER_ORDER = "ЗаказКлиента"
+
+ORDER_KEYS = (
+    "orderId",
+    "orderNumber",
+    "orderDate",
+    "warehouseId",
+    "ClientId",
+    "paid",
+    "items",
+    "reserveAllocations",
+)
+ITEM_KEYS = (
+    "orderItemId",
+    "productCode",
+    "quantity",
+    "amount",
+    "seriesId",
+    "sourceWarehouseId",
+)
+ALLOCATION_KEYS = (
+    "orderItemIds",
+    "productCode",
+    "reservedQuantity",
+    "seriesId",
+    "sourceWarehouseId",
+)
+MAX_ITEMS = 500
+MAX_ID_LEN = 100
+MAX_PRODUCT_CODE_LEN = 50
+MAX_QUANTITY = Decimal("999999")
+MAX_AMOUNT = Decimal("999999999")
+_ORDER_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+03:00$")
+_PHONE_IN_TEXT_RE = re.compile(r"(?<!\d)(?:\+?7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)")
 
 
 class OneCOrderSyncError(Exception):
     """Ошибка синхронизации заказа с 1С (для задач / логов)."""
 
-    def __init__(self, message: str, *, retryable: bool = False, status_code: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        status_code: int | None = None,
+        code: str = "",
+    ):
         super().__init__(message)
         self.retryable = retryable
         self.status_code = status_code
+        self.code = code
 
 
 class OneCOrderSyncBlocked(OneCOrderSyncError):
-    """Блокер конфигурации или данных (склад, ClientId, коды товаров)."""
+    """Блокер конфигурации или данных (склад, ClientId, коды товаров, распределение)."""
 
     def __init__(self, message: str):
-        super().__init__(message, retryable=False)
+        super().__init__(message, retryable=False, code="blocked")
 
 
 def order_sync_enabled() -> bool:
     return bool(getattr(settings, "ONE_C_ORDER_SYNC_ENABLED", False) and getattr(settings, "ONE_C_API_ENABLED", False))
 
 
-def reserve_allocations_enabled() -> bool:
-    """
-    Аддитивные поля распределения резервов в SiteOrders payload.
-    По умолчанию выкл.; не меняет семантику верхнего warehouseId.
-    """
-    return bool(getattr(settings, "ONE_C_ORDER_RESERVE_ALLOCATIONS_ENABLED", False))
-
-
-# Версия аддитивного контракта (для 1С и снимка payload).
-RESERVE_ALLOCATIONS_CONTRACT_VERSION = "orders-reserve-allocations-v1"
-
-
 def assert_onec_base_url_configured() -> str:
-    """Проверка URL без сети. Бросает OneCOrderSyncBlocked при ошибке."""
+    """Проверка URL без сети: публикация /razrab/hs и только https://."""
     try:
-        return normalize_onec_base_url(getattr(settings, "ONE_C_API_BASE_URL", None) or "")
+        url = normalize_onec_base_url(getattr(settings, "ONE_C_API_BASE_URL", None) or "")
     except OneCBaseUrlError as exc:
         raise OneCOrderSyncBlocked(str(exc)) from exc
+    if not url.lower().startswith("https://"):
+        raise OneCOrderSyncBlocked("ONE_C_API_BASE_URL должен использовать https:// (Basic только по HTTPS)")
+    return url
 
 
-def split_full_name(full_name: str) -> tuple[str, str, str]:
-    """ФИО → (lastName, firstName, middleName)."""
-    parts = [p for p in re.split(r"\s+", (full_name or "").strip()) if p]
-    if not parts:
-        return "", "", ""
-    if len(parts) == 1:
-        return parts[0], parts[0], ""
-    if len(parts) == 2:
-        return parts[0], parts[1], ""
-    return parts[0], parts[1], " ".join(parts[2:])
+def classify_onec_error(exc: OneCClientError) -> tuple[str, bool]:
+    """(код, допустим ли автоповтор) по таблице ошибок инструкции 1С."""
+    status = exc.status_code
+    if status is None:
+        return "timeout_or_network", True
+    if status in _TRANSIENT_STATUS:
+        return f"http_{status}", True
+    if 200 <= status < 300:
+        return "bad_response", False
+    return f"http_{status}", False
+
+
+def _contains_pii(text: str, *, names: tuple[str, ...] = (), phone: str = "") -> bool:
+    if _PHONE_IN_TEXT_RE.search(text):
+        return True
+    low = text.lower()
+    for name in names:
+        for part in str(name or "").lower().split():
+            if len(part) >= 3 and part.isalpha() and part in low:
+                return True
+    phone_digits = re.sub(r"\D", "", phone or "")
+    if len(phone_digits) >= 10 and phone_digits[-10:] in re.sub(r"\D", "", text):
+        return True
+    return False
+
+
+def safe_onec_error_text(exc: OneCClientError, *, names: tuple[str, ...] = (), phone: str = "") -> str:
+    """Код + публичное сообщение + текст "error" 1С без персональных данных."""
+    code, _ = classify_onec_error(exc)
+    detail = " ".join(str(getattr(exc, "onec_error", "") or "").split())[:300]
+    if detail and _contains_pii(detail, names=names, phone=phone):
+        detail = "[текст ошибки 1С скрыт: содержит персональные данные]"
+    base = f"{code}: {exc}"
+    return (f"{base} — {detail}" if detail else base)[:512]
 
 
 def resolve_warehouse_id(order) -> str:
-    """
-    warehouseId = Store.onec_warehouse_id выбранного магазина заказа
-    (самовывоз и доставка). Без общего ONE_C_DEFAULT_WAREHOUSE_ID.
-    """
+    """warehouseId = UUID магазина выдачи (Store.onec_warehouse_id), один на документ."""
     store = order.store
     if store is None:
         raise OneCOrderSyncBlocked("Для синхронизации с 1С нужен выбранный магазин заказа")
     wid = (store.onec_warehouse_id or "").strip()
     if not wid:
         raise OneCOrderSyncBlocked(f"У магазина {store.slug!r} не задан onec_warehouse_id")
+    if not is_onec_uuid(wid):
+        raise OneCOrderSyncBlocked(f"onec_warehouse_id магазина {store.slug!r} не является UUID")
     return wid
 
 
-def ensure_onec_client_id(order, *, client: OneCClient | None = None) -> str:
-    """
-    ClientId из заказа, пользователя или гостевой регистрации в 1С.
-    Неопределённый результат гостя → pending_review, без автоповтора.
-    """
-    from apps.orders.models import Order
+def format_onec_order_date(value) -> str:
+    """YYYY-MM-DDTHH:mm:ss+03:00 по Москве, без миллисекунд."""
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, timezone.get_current_timezone())
+    result = value.astimezone(MOSCOW_TZ).replace(microsecond=0).isoformat(timespec="seconds")
+    if not _ORDER_DATE_RE.match(result):
+        raise OneCOrderSyncBlocked(f"orderDate не в формате 1С: {result}")
+    return result
 
-    existing = (order.onec_client_id or "").strip()
-    if existing:
-        return existing
 
-    if order.onec_sync_status == Order.ONEC_SYNC_PENDING_REVIEW and not existing:
-        raise OneCOrderSyncBlocked(
-            "Регистрация гостя в 1С требует сверки (неопределённый результат). " "Автоповтор запрещён."
-        )
-
-    if order.user_id:
-        user = order.user
-        partner = (getattr(user, "onec_partner_id", None) or "").strip()
-        if partner:
-            return partner
-        result = register_user_in_onec(user, client=client)
-        if not result.partner_id:
-            raise OneCOrderSyncBlocked(result.message or "Нет ClientId у пользователя (сверка с 1С)")
-        return result.partner_id
-
-    last_name, first_name, middle_name = split_full_name(order.full_name)
-    if not last_name or not first_name:
-        raise OneCOrderSyncBlocked("Для гостевого заказа нужны фамилия и имя")
-    phone = (order.phone or "").strip()
-    if not phone:
-        raise OneCOrderSyncBlocked("Для гостевого заказа нужен телефон")
-
-    api = client or OneCClient()
+def _to_decimal(value: Any, what: str) -> Decimal:
+    if isinstance(value, bool):
+        raise OneCOrderSyncBlocked(f"{what}: ожидалось число")
     try:
-        data = api.register_partner(
-            last_name=last_name,
-            first_name=first_name,
-            middle_name=middle_name,
-            phone=phone,
-        )
-    except OneCClientError as exc:
-        # Таймаут, обрыв, 500 — 1С могла создать контрагента; автоповтор запрещён
-        indeterminate = exc.status_code is None or exc.status_code >= 500
-        if indeterminate:
-            raise OneCOrderSyncError(
-                f"Неопределённый результат регистрации гостя: {exc}",
-                retryable=False,
-                status_code=exc.status_code,
-            ) from exc
-        if exc.status_code in _FATAL_STATUS:
-            raise OneCOrderSyncBlocked(f"Регистрация гостя отклонена: {exc}") from exc
-        raise OneCOrderSyncError(
-            str(exc),
-            retryable=False,
-            status_code=exc.status_code,
-        ) from exc
-    except OneCRegistrationError as exc:
-        raise OneCOrderSyncBlocked(exc.public_message) from exc
-
-    client_id = str(data.get("ClientId") or data.get("partnerId") or "").strip()
-    if not client_id:
-        raise OneCOrderSyncBlocked("1С не вернула ClientId при регистрации гостя")
-    return client_id
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise OneCOrderSyncBlocked(f"{what}: ожидалось число") from exc
+    if not number.is_finite():
+        raise OneCOrderSyncBlocked(f"{what}: ожидалось конечное число")
+    return number
 
 
-def _amount_number(value: Decimal | float | int | str) -> float:
-    return float(Decimal(str(value)).quantize(Decimal("0.01")))
+def _decimal_places(number: Decimal) -> int:
+    exponent = number.normalize().as_tuple().exponent
+    return max(0, -int(exponent))
+
+
+def _json_number(number: Decimal) -> int | float:
+    """
+    Число JSON без кавычек. Значения ограничены контрактом (≤ 999999999.99),
+    поэтому float сериализуется кратчайшим точным представлением без потерь.
+    """
+    if number == number.to_integral_value():
+        return int(number)
+    return float(number)
+
+
+def _order_items_queryset(order):
+    return order.items.select_related("color", "product", "source_store").order_by("created_at", "pk")
 
 
 def _resolve_item_product_code(item) -> str:
+    """
+    productCode — атрибут code выгрузки 1С, снимок строки на момент заказа
+    (код, по которому зарезервированы остаток и серия). Код цвета не подставляется.
+    """
     code = (item.onec_product_code or "").strip()
-    color = getattr(item, "color", None)
-    if color is not None:
-        color_code = (getattr(color, "onec_code", None) or "").strip()
-        mapping = getattr(color, "mapping_status", "") or ""
-        if color_code and mapping == "matched":
-            code = color_code
     if not code and item.product_id:
         code = (getattr(item.product, "onec_code", None) or "").strip()
     if not code:
         raise OneCOrderSyncBlocked(f"У позиции «{item.product_title}» нет кода номенклатуры 1С")
+    color = getattr(item, "color", None)
+    if color is not None and (getattr(color, "mapping_status", "") or "") == "matched":
+        color_code = (getattr(color, "onec_code", None) or "").strip()
+        if color_code and color_code != code:
+            raise OneCOrderSyncBlocked(
+                f"Позиция «{item.product_title}»: код 1С цвета ({color_code}) не совпадает с кодом "
+                f"номенклатуры строки ({code}); остаток и серия зарезервированы по коду строки — "
+                "нужна сверка сопоставления цвета"
+            )
     return code
 
 
-def _source_store_for_item(item, order):
-    """Фактический склад резерва позиции; fallback — магазин выдачи (legacy)."""
-    store = getattr(item, "source_store", None)
-    if store is not None:
-        return store
-    return getattr(order, "store", None)
+def _source_warehouse_for_item(item) -> str:
+    """sourceWarehouseId — фактический склад резерва строки; без догадок и подстановок."""
+    source = getattr(item, "source_store", None)
+    if source is None:
+        raise OneCOrderSyncBlocked(f"У позиции «{item.product_title}» не указан склад-источник резерва")
+    wid = (source.onec_warehouse_id or "").strip()
+    if not is_onec_uuid(wid):
+        raise OneCOrderSyncBlocked(f"У склада-источника {source.slug!r} нет корректного onec_warehouse_id (UUID)")
+    return wid
 
 
-def build_pickup_store_payload(order, *, warehouse_id: str) -> dict[str, Any]:
-    store = order.store
-    if store is None:
-        raise OneCOrderSyncBlocked("Для pickupStore нужен магазин выдачи заказа")
-    return {
-        "storeSlug": store.slug,
-        "storeName": store.name,
-        "warehouseId": warehouse_id,
-    }
-
-
-def build_reserve_allocations(order) -> list[dict[str, Any]]:
-    """
-    Агрегат резервов по (productCode, seriesId, sourceWarehouseId).
-    Каждая строка OrderItem — атомарная часть; агрегат только для сверки/1С.
-    """
-    buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
-    order_qs = order.items.select_related("color", "product", "source_store").all()
-    for item in order_qs:
-        qty = int(item.quantity)
-        if qty <= 0:
-            raise OneCOrderSyncBlocked(
-                f"Некорректное quantity={qty} у позиции «{item.product_title}»"
-            )
-        code = _resolve_item_product_code(item)
-        series_raw = (item.onec_series_id or "").strip()
-        source = _source_store_for_item(item, order)
-        if source is None:
-            raise OneCOrderSyncBlocked(
-                f"У позиции «{item.product_title}» нет source_store и магазина выдачи"
-            )
-        wid = (source.onec_warehouse_id or "").strip()
-        if not wid:
-            raise OneCOrderSyncBlocked(
-                f"У склада-источника {source.slug!r} не задан onec_warehouse_id"
-            )
-        key = (code, series_raw, wid)
-        if key not in buckets:
-            buckets[key] = {
-                "productCode": code,
-                "seriesId": series_raw if series_raw else None,
-                "sourceStoreSlug": source.slug,
-                "sourceWarehouseId": wid,
-                "reservedQuantity": 0,
-                "orderItemIds": [],
-            }
-        buckets[key]["reservedQuantity"] += qty
-        buckets[key]["orderItemIds"].append(str(item.pk))
-    return list(buckets.values())
-
-
-def validate_reserve_allocations_payload(payload: dict[str, Any]) -> None:
-    """Блокирует отправку в 1С при несогласованном распределении."""
-    items = payload.get("items") or []
-    if not items:
-        raise OneCOrderSyncBlocked("Пустой items в payload")
-    allocations = payload.get("reserveAllocations")
-    if allocations is None:
-        raise OneCOrderSyncBlocked("Нет reserveAllocations при включённом контракте")
-
-    item_sum = 0
-    for row in items:
-        qty = int(row.get("quantity") or 0)
-        if qty <= 0:
-            raise OneCOrderSyncBlocked("quantity позиции должно быть > 0")
-        item_sum += qty
-        sw = (row.get("sourceWarehouseId") or "").strip()
-        if not sw:
-            raise OneCOrderSyncBlocked("У позиции items нет sourceWarehouseId")
-        if not (row.get("orderItemId") or "").strip():
-            raise OneCOrderSyncBlocked("У позиции items нет orderItemId")
-
-    alloc_sum = 0
-    seen_keys: set[tuple[str, str, str]] = set()
-    for alloc in allocations:
-        qty = int(alloc.get("reservedQuantity") or 0)
-        if qty <= 0:
-            raise OneCOrderSyncBlocked("reservedQuantity должно быть > 0")
-        wid = (alloc.get("sourceWarehouseId") or "").strip()
-        if not wid:
-            raise OneCOrderSyncBlocked("У allocation нет sourceWarehouseId")
-        code = (alloc.get("productCode") or "").strip()
-        if not code:
-            raise OneCOrderSyncBlocked("У allocation нет productCode")
-        series = alloc.get("seriesId") or ""
-        series_key = series if isinstance(series, str) else ""
-        key = (code, series_key, wid)
-        if key in seen_keys:
-            raise OneCOrderSyncBlocked(
-                f"Дублирующее allocation для {code}/{series_key}/{wid}"
-            )
-        seen_keys.add(key)
-        alloc_sum += qty
-
-    if item_sum != alloc_sum:
-        raise OneCOrderSyncBlocked(
-            f"Сумма items.quantity ({item_sum}) ≠ reserveAllocations "
-            f"({alloc_sum})"
-        )
-
-    pickup = payload.get("pickupStore") or {}
-    top_wh = (payload.get("warehouseId") or "").strip()
-    pickup_wh = (pickup.get("warehouseId") or "").strip()
-    if not top_wh:
-        raise OneCOrderSyncBlocked("Пустой warehouseId (магазин выдачи)")
-    if pickup_wh and pickup_wh != top_wh:
-        raise OneCOrderSyncBlocked(
-            "pickupStore.warehouseId должен совпадать с верхним warehouseId"
-        )
-
-
-def build_order_items_payload(order, *, include_source: bool | None = None) -> list[dict[str, Any]]:
-    include_source = reserve_allocations_enabled() if include_source is None else include_source
+def build_order_items_payload(order) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    for item in order.items.select_related("color", "product", "source_store").all():
-        code = _resolve_item_product_code(item)
-        series_raw = (item.onec_series_id or "").strip()
-        qty = int(item.quantity)
-        if qty <= 0:
-            raise OneCOrderSyncBlocked(
-                f"Некорректное quantity={qty} у позиции «{item.product_title}»"
-            )
-        row: dict[str, Any] = {
-            "productCode": code,
-            "quantity": qty,
-            "amount": _amount_number(item.item_total),
-            "seriesId": series_raw if series_raw else None,
-        }
-        color = getattr(item, "color", None)
-        # Информационные поля витрины (не заменяют productCode/seriesId)
-        if color is not None or getattr(item, "color_label", ""):
-            row["colorLabel"] = getattr(item, "color_label", None) or getattr(color, "label", "") or ""
-            row["colorSlug"] = getattr(item, "color_slug", None) or getattr(color, "slug", "") or ""
-            row["colorId"] = str(item.color_id) if item.color_id else None
-            char_ref = (getattr(color, "onec_characteristic_ref", None) or "").strip() if color else ""
-            if char_ref:
-                row["characteristicRef"] = char_ref
-        if include_source:
-            source = _source_store_for_item(item, order)
-            if source is None:
-                raise OneCOrderSyncBlocked(
-                    f"У позиции «{item.product_title}» нет склада-источника резерва"
-                )
-            wid = (source.onec_warehouse_id or "").strip()
-            if not wid:
-                raise OneCOrderSyncBlocked(
-                    f"У склада-источника {source.slug!r} не задан onec_warehouse_id"
-                )
-            row["orderItemId"] = str(item.pk)
-            row["sourceStoreSlug"] = source.slug
-            row["sourceWarehouseId"] = wid
-        items.append(row)
+    for item in _order_items_queryset(order):
+        series = (item.onec_series_id or "").strip()
+        items.append(
+            {
+                "orderItemId": str(item.pk),
+                "productCode": _resolve_item_product_code(item),
+                "quantity": _json_number(_to_decimal(item.quantity, f"quantity «{item.product_title}»")),
+                "amount": _json_number(_to_decimal(item.item_total, f"amount «{item.product_title}»")),
+                "seriesId": series or None,
+                "sourceWarehouseId": _source_warehouse_for_item(item),
+            }
+        )
     if not items:
         raise OneCOrderSyncBlocked("В заказе нет позиций для 1С")
     return items
 
 
+def build_reserve_allocations(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    План сборки: группы строк с одинаковыми productCode, seriesId и sourceWarehouseId.
+    Каждая строка items входит ровно в одну группу; reservedQuantity — сумма quantity.
+    """
+    groups: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
+    totals: dict[tuple[Any, Any, Any], Decimal] = {}
+    for row in items:
+        key = (row["productCode"], row["seriesId"], row["sourceWarehouseId"])
+        if key not in groups:
+            groups[key] = {
+                "orderItemIds": [],
+                "productCode": row["productCode"],
+                "reservedQuantity": 0,
+                "seriesId": row["seriesId"],
+                "sourceWarehouseId": row["sourceWarehouseId"],
+            }
+            totals[key] = Decimal("0")
+        groups[key]["orderItemIds"].append(row["orderItemId"])
+        totals[key] += _to_decimal(row["quantity"], "quantity")
+    for key, group in groups.items():
+        group["reservedQuantity"] = _json_number(totals[key])
+    return list(groups.values())
+
+
+def _check_str(value: Any, what: str, *, max_len: int) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise OneCOrderSyncBlocked(f"{what}: нужна непустая строка")
+    if len(value) > max_len:
+        raise OneCOrderSyncBlocked(f"{what}: длиннее {max_len} символов")
+    return value
+
+
+def _check_uuid(value: Any, what: str) -> None:
+    if not is_onec_uuid(value):
+        raise OneCOrderSyncBlocked(f"{what}: нужен UUID")
+
+
+def _check_series(value: Any, what: str) -> None:
+    if value is not None:
+        _check_uuid(value, what)
+
+
+def _check_quantity(value: Any, what: str) -> Decimal:
+    number = _to_decimal(value, what)
+    if number <= 0 or number > MAX_QUANTITY or _decimal_places(number) > 3:
+        raise OneCOrderSyncBlocked(f"{what}: допустимо больше 0, не больше 999999, до 3 знаков после точки")
+    return number
+
+
+def validate_reserve_allocations_payload(payload: dict[str, Any]) -> None:
+    """Строки items и группы reserveAllocations — до HTTP-запроса; нарушение блокирует отправку."""
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        raise OneCOrderSyncBlocked("items: нужен непустой массив")
+    if len(items) > MAX_ITEMS:
+        raise OneCOrderSyncBlocked(f"items: не больше {MAX_ITEMS} строк")
+
+    rows: dict[str, dict[str, Any]] = {}
+    for row in items:
+        if not isinstance(row, dict) or set(row.keys()) != set(ITEM_KEYS):
+            raise OneCOrderSyncBlocked(f"items: строка должна содержать ровно поля {', '.join(ITEM_KEYS)}")
+        item_id = _check_str(row["orderItemId"], "orderItemId", max_len=MAX_ID_LEN)
+        if item_id in rows:
+            raise OneCOrderSyncBlocked(f"orderItemId {item_id} повторяется в items")
+        _check_str(
+            row["productCode"],
+            f"productCode строки {item_id}",
+            max_len=MAX_PRODUCT_CODE_LEN,
+        )
+        quantity = _check_quantity(row["quantity"], f"quantity строки {item_id}")
+        amount = _to_decimal(row["amount"], f"amount строки {item_id}")
+        if amount < 0 or amount > MAX_AMOUNT or _decimal_places(amount) > 2:
+            raise OneCOrderSyncBlocked(f"amount строки {item_id}: от 0 до 999999999, до 2 знаков после точки")
+        _check_series(row["seriesId"], f"seriesId строки {item_id}")
+        if row["seriesId"] is not None and quantity != 1:
+            raise OneCOrderSyncBlocked(f"Строка {item_id} с серией (IMEI) должна иметь quantity=1")
+        _check_uuid(row["sourceWarehouseId"], f"sourceWarehouseId строки {item_id}")
+        rows[item_id] = row
+
+    allocations = payload.get("reserveAllocations")
+    if not isinstance(allocations, list) or not allocations:
+        raise OneCOrderSyncBlocked("reserveAllocations: нужен непустой массив")
+    covered: set[str] = set()
+    for group in allocations:
+        if not isinstance(group, dict) or set(group.keys()) != set(ALLOCATION_KEYS):
+            raise OneCOrderSyncBlocked(
+                f"reserveAllocations: группа должна содержать ровно поля {', '.join(ALLOCATION_KEYS)}"
+            )
+        ids = group["orderItemIds"]
+        if not isinstance(ids, list) or not ids:
+            raise OneCOrderSyncBlocked("reserveAllocations: orderItemIds должен быть непустым массивом")
+        reserved = _check_quantity(group["reservedQuantity"], "reservedQuantity")
+        total = Decimal("0")
+        for item_id in ids:
+            if item_id not in rows:
+                raise OneCOrderSyncBlocked(f"reserveAllocations: строки {item_id!r} нет в items")
+            if item_id in covered:
+                raise OneCOrderSyncBlocked(f"reserveAllocations: строка {item_id} включена больше одного раза")
+            covered.add(item_id)
+            row = rows[item_id]
+            for key in ("productCode", "seriesId", "sourceWarehouseId"):
+                if group[key] != row[key]:
+                    raise OneCOrderSyncBlocked(f"reserveAllocations: {key} группы не совпадает со строкой {item_id}")
+            total += _to_decimal(row["quantity"], "quantity")
+        if reserved != total:
+            raise OneCOrderSyncBlocked(
+                f"reserveAllocations: reservedQuantity ({reserved}) ≠ сумме quantity строк ({total})"
+            )
+    missing = [item_id for item_id in rows if item_id not in covered]
+    if missing:
+        raise OneCOrderSyncBlocked(f"Не все строки items включены в reserveAllocations: {', '.join(missing)}")
+
+
+def validate_order_payload(payload: dict[str, Any]) -> None:
+    """Полный состав и типы JSON SiteOrders/orders по инструкции 1С."""
+    if not isinstance(payload, dict) or set(payload.keys()) != set(ORDER_KEYS):
+        raise OneCOrderSyncBlocked(f"Заказ должен содержать ровно поля {', '.join(ORDER_KEYS)}")
+    _check_str(payload["orderId"], "orderId", max_len=MAX_ID_LEN)
+    _check_str(payload["orderNumber"], "orderNumber", max_len=MAX_ID_LEN)
+    if not isinstance(payload["orderDate"], str) or not _ORDER_DATE_RE.match(payload["orderDate"]):
+        raise OneCOrderSyncBlocked("orderDate: строго YYYY-MM-DDTHH:mm:ss+03:00")
+    _check_uuid(payload["warehouseId"], "warehouseId")
+    _check_uuid(payload["ClientId"], "ClientId")
+    if not isinstance(payload["paid"], bool):
+        raise OneCOrderSyncBlocked("paid: нужен boolean")
+    validate_reserve_allocations_payload(payload)
+
+
 def build_order_payload(order, *, paid: bool, client_id: str, warehouse_id: str) -> dict[str, Any]:
-    created = order.created_at
-    if timezone.is_naive(created):
-        created = timezone.make_aware(created, timezone.get_current_timezone())
-    include_source = reserve_allocations_enabled()
+    items = build_order_items_payload(order)
     payload: dict[str, Any] = {
         "orderId": str(order.pk),
-        "orderNumber": order.order_number,
-        "orderDate": created.isoformat(),
-        # Верхний warehouseId = склад магазина ВЫДАЧИ (не источник резерва).
+        "orderNumber": str(order.order_number),
+        "orderDate": format_onec_order_date(order.created_at),
         "warehouseId": warehouse_id,
         "ClientId": client_id,
         "paid": bool(paid),
-        "items": build_order_items_payload(order, include_source=include_source),
+        "items": items,
+        "reserveAllocations": build_reserve_allocations(items),
     }
-    if include_source:
-        payload["contractVersion"] = RESERVE_ALLOCATIONS_CONTRACT_VERSION
-        payload["pickupStore"] = build_pickup_store_payload(order, warehouse_id=warehouse_id)
-        payload["reserveAllocations"] = build_reserve_allocations(order)
-        validate_reserve_allocations_payload(payload)
+    validate_order_payload(payload)
     return payload
 
 
-def payload_for_paid_transition(order, *, paid: bool) -> dict[str, Any]:
-    snap = dict(order.onec_payload_snapshot or {})
-    if not snap:
-        raise OneCOrderSyncBlocked("Нет снимка payload для перехода paid")
-    required = ("orderId", "orderNumber", "orderDate", "warehouseId", "ClientId", "items")
-    missing = [k for k in required if k not in snap]
-    if missing:
-        raise OneCOrderSyncBlocked(f"Повреждён снимок payload, нет полей: {missing}")
-    out: dict[str, Any] = {
-        "orderId": snap["orderId"],
-        "orderNumber": snap["orderNumber"],
-        "orderDate": snap["orderDate"],
-        "warehouseId": snap["warehouseId"],
-        "ClientId": snap["ClientId"],
-        "paid": bool(paid),
-        "items": snap["items"],
-    }
-    # Сохраняем аддитивные поля из снимка (идемпотентный resend той же версии).
-    for key in ("contractVersion", "pickupStore", "reserveAllocations"):
-        if key in snap:
-            out[key] = snap[key]
-    if out.get("reserveAllocations") is not None:
-        validate_reserve_allocations_payload(out)
-    return out
-
-
-def _snapshot_without_paid(payload: dict[str, Any]) -> dict[str, Any]:
-    snap = dict(payload)
-    snap.pop("paid", None)
-    return snap
+def original_paid_for_order(order) -> bool | None:
+    """
+    Значение paid, с которым документ создан в 1С (для отмены и повторов).
+    Снимок v2 хранит paid. Снимок до v2 (без paid): известен только случай,
+    когда в 1С принят лишь paid=false (ЗаказКлиента); иначе — None (ручная сверка).
+    """
+    snap = order.onec_payload_snapshot or {}
+    paid = snap.get("paid")
+    if isinstance(paid, bool):
+        return paid
+    if snap and order.onec_order_document_id and order.onec_document_id == order.onec_order_document_id:
+        return False
+    return None
 
 
 def _save_order_fields(order, **fields) -> None:
@@ -591,8 +604,10 @@ def plan_and_reserve_for_pickup(
         )
 
     if remaining > 0 and pickup_slug in TRANSFER_PICKUP_SLUGS:
+        # FOR NO KEY UPDATE: сериализует покупателей, но не блокирует отложенные проверки FK
+        # (INSERT StockMovement → store) у параллельной отмены — иначе дедлок на COMMIT в PostgreSQL.
         internal = (
-            Store.objects.select_for_update()
+            Store.objects.select_for_update(no_key=True)
             .filter(slug=INTERNAL_WAREHOUSE_SLUG, is_active=True)
             .first()
         )
@@ -617,7 +632,7 @@ def plan_and_reserve_for_pickup(
 
     if remaining > 0:
         donor_stores = list(
-            Store.objects.select_for_update()
+            Store.objects.select_for_update(no_key=True)
             .filter(is_active=True, is_warehouse=False)
             .exclude(pk=pickup_id)
             .order_by("city", "name", "pk")
@@ -811,353 +826,137 @@ def plan_order_item_lines(
     ]
 
 
-def _prepare_sync_claim(
-    order_id,
-    *,
-    paid: bool,
-    force: bool,
-    client: OneCClient | None,
-) -> dict[str, Any]:
+def _skip(order, reason: str, *, ok: bool = False, **extra: Any) -> dict[str, Any]:
+    return {
+        "skip": True,
+        "result": {"ok": ok, "skipped": True, "reason": reason, "order_id": str(order.pk), **extra},
+    }
+
+
+def _mark_review(order, code: str, message: str) -> None:
+    from apps.orders.models import Order
+
+    _save_order_fields(
+        order,
+        onec_sync_status=Order.ONEC_SYNC_PENDING_REVIEW,
+        onec_last_error=f"{code}: {message}"[:512],
+        onec_sync_claim="",
+    )
+
+
+def _send_moment_problem(order, paid: bool) -> str:
     """
-    Короткая транзакция: проверки, ClientId (если уже есть), claim, snapshot.
-    HTTP регистрации гостя — снаружи, через отдельный шаг.
+    Первая отправка: online — только paid=true после подтверждённой оплаты;
+    оплата в магазине — только paid=false (после кассы повторно не отправляем).
     """
     from apps.orders.models import Order
 
-    with transaction.atomic():
-        order = (
-            Order.objects.select_for_update()
-            .select_related("store", "user")
-            .prefetch_related("items__product")
-            .get(pk=order_id)
-        )
-
-        if order.status == Order.STATUS_CANCELLED and not force:
-            return {
-                "skip": True,
-                "result": {
-                    "ok": False,
-                    "skipped": True,
-                    "reason": "order_cancelled",
-                    "order_id": str(order.pk),
-                },
-            }
-
-        if paid and order.onec_paid and order.onec_sync_status == Order.ONEC_SYNC_PAID:
-            return {
-                "skip": True,
-                "result": {
-                    "ok": True,
-                    "skipped": True,
-                    "reason": "already_paid_synced",
-                    "order_id": str(order.pk),
-                    "documentId": order.onec_document_id,
-                },
-            }
-
-        if (
-            not paid
-            and order.onec_sync_status in (Order.ONEC_SYNC_SYNCED, Order.ONEC_SYNC_PAID)
-            and order.onec_document_id
-            and not force
-        ):
-            return {
-                "skip": True,
-                "result": {
-                    "ok": True,
-                    "skipped": True,
-                    "reason": "already_synced",
-                    "order_id": str(order.pk),
-                    "documentId": order.onec_document_id,
-                },
-            }
-
-        if order.onec_sync_status == Order.ONEC_SYNC_PENDING_REVIEW and not force:
-            return {
-                "skip": True,
-                "result": {
-                    "ok": False,
-                    "skipped": True,
-                    "reason": "pending_review",
-                    "order_id": str(order.pk),
-                },
-            }
-
-        if order.onec_sync_status == Order.ONEC_SYNC_PENDING and (order.onec_sync_claim or "").strip() and not force:
-            return {
-                "skip": True,
-                "result": {
-                    "ok": False,
-                    "skipped": True,
-                    "reason": "sync_in_flight",
-                    "order_id": str(order.pk),
-                },
-            }
-
-        if not order_sync_enabled() and client is None:
-            _save_order_fields(
-                order,
-                onec_sync_status=Order.ONEC_SYNC_DISABLED,
-                onec_last_error="ONE_C_ORDER_SYNC_ENABLED/ONE_C_API_ENABLED выключены",
-            )
-            return {
-                "skip": True,
-                "result": {
-                    "ok": False,
-                    "skipped": True,
-                    "reason": "sync_disabled",
-                    "order_id": str(order.pk),
-                },
-            }
-
-        try:
-            assert_onec_base_url_configured()
-        except OneCOrderSyncBlocked as exc:
-            _save_order_fields(
-                order,
-                onec_sync_status=Order.ONEC_SYNC_BLOCKED,
-                onec_last_error=str(exc)[:512],
-            )
-            return {
-                "skip": True,
-                "result": {
-                    "ok": False,
-                    "blocked": True,
-                    "reason": str(exc),
-                    "order_id": str(order.pk),
-                },
-            }
-
-        has_client = bool((order.onec_client_id or "").strip())
-        if not has_client and order.user_id:
-            partner = (getattr(order.user, "onec_partner_id", None) or "").strip()
-            has_client = bool(partner)
-
-        needs_external_reg = not has_client and not order.onec_payload_snapshot
-        if needs_external_reg:
-            return {
-                "skip": False,
-                "needs_guest_reg": not bool(order.user_id),
-                "needs_user_reg": bool(order.user_id),
-                "order_id": str(order.pk),
-                "paid": paid,
-            }
-
-        try:
-            if order.onec_payload_snapshot:
-                payload = payload_for_paid_transition(order, paid=paid)
-                client_id = str(payload["ClientId"])
-                warehouse_id = str(payload["warehouseId"])
-            else:
-                warehouse_id = resolve_warehouse_id(order)
-                # Только уже известный ClientId (HTTP регистрации — снаружи)
-                client_id = (order.onec_client_id or "").strip()
-                if not client_id and order.user_id:
-                    client_id = (getattr(order.user, "onec_partner_id", None) or "").strip()
-                if not client_id:
-                    raise OneCOrderSyncBlocked("Нет ClientId для заказа")
-                payload = build_order_payload(order, paid=paid, client_id=client_id, warehouse_id=warehouse_id)
-        except OneCOrderSyncBlocked as exc:
-            _save_order_fields(
-                order,
-                onec_sync_status=Order.ONEC_SYNC_BLOCKED,
-                onec_last_error=str(exc)[:512],
-            )
-            return {
-                "skip": True,
-                "result": {
-                    "ok": False,
-                    "blocked": True,
-                    "reason": str(exc),
-                    "order_id": str(order.pk),
-                },
-            }
-
-        claim = uuid.uuid4().hex
-        if not order.onec_payload_snapshot:
-            order.onec_payload_snapshot = _snapshot_without_paid(payload)
-        _save_order_fields(
-            order,
-            onec_client_id=client_id,
-            onec_warehouse_id=warehouse_id,
-            onec_payload_snapshot=order.onec_payload_snapshot,
-            onec_sync_attempts=int(order.onec_sync_attempts or 0) + 1,
-            onec_sync_status=Order.ONEC_SYNC_PENDING,
-            onec_sync_claim=claim,
-            onec_last_error="",
-        )
-        return {
-            "skip": False,
-            "needs_guest_reg": False,
-            "claim": claim,
-            "payload": payload,
-            "paid": paid,
-            "order_id": str(order.pk),
-            "order_number": order.order_number,
-        }
-
-
-def _finish_guest_registration(order_id, *, client: OneCClient | None) -> dict[str, Any]:
-    """HTTP регистрации гостя вне транзакции + короткая запись результата."""
-    from apps.orders.models import Order
-
-    with transaction.atomic():
-        order = Order.objects.select_for_update().select_related("user").get(pk=order_id)
-        if (order.onec_client_id or "").strip():
-            return {"ok": True, "client_id": order.onec_client_id}
-        # снимок полей для HTTP
-        full_name = order.full_name
-        phone = order.phone
-        user = order.user
-
-    if user is not None:
-        # не должно сюда попадать
-        return {"ok": True}
-
-    last_name, first_name, middle_name = split_full_name(full_name)
-    api = client or OneCClient()
-    try:
-        data = api.register_partner(
-            last_name=last_name,
-            first_name=first_name,
-            middle_name=middle_name,
-            phone=(phone or "").strip(),
-        )
-        client_id = str(data.get("ClientId") or data.get("partnerId") or "").strip()
-        if not client_id:
-            raise OneCOrderSyncBlocked("1С не вернула ClientId при регистрации гостя")
-    except OneCClientError as exc:
-        indeterminate = exc.status_code is None or exc.status_code >= 500
-        with transaction.atomic():
-            order = Order.objects.select_for_update().get(pk=order_id)
-            if indeterminate:
-                _save_order_fields(
-                    order,
-                    onec_sync_status=Order.ONEC_SYNC_PENDING_REVIEW,
-                    onec_last_error=f"Неопределённый результат регистрации гостя: {exc}"[:512],
-                    onec_sync_claim="",
-                )
-            else:
-                _save_order_fields(
-                    order,
-                    onec_sync_status=Order.ONEC_SYNC_BLOCKED,
-                    onec_last_error=str(exc)[:512],
-                    onec_sync_claim="",
-                )
-        return {
-            "ok": False,
-            "indeterminate": indeterminate,
-            "error": str(exc),
-            "retryable": False,
-        }
-    except OneCOrderSyncBlocked as exc:
-        with transaction.atomic():
-            order = Order.objects.select_for_update().get(pk=order_id)
-            _save_order_fields(
-                order,
-                onec_sync_status=Order.ONEC_SYNC_BLOCKED,
-                onec_last_error=str(exc)[:512],
-            )
-        return {"ok": False, "blocked": True, "error": str(exc), "retryable": False}
-
-    with transaction.atomic():
-        order = Order.objects.select_for_update().get(pk=order_id)
-        _save_order_fields(order, onec_client_id=client_id, onec_last_error="")
-    return {"ok": True, "client_id": client_id}
-
-
-def _apply_sync_result(
-    order_id,
-    *,
-    claim: str,
-    paid: bool,
-    result: dict[str, Any] | None,
-    http_error: OneCClientError | None,
-) -> dict[str, Any]:
-    from apps.orders.models import Order
-
-    with transaction.atomic():
-        order = Order.objects.select_for_update().get(pk=order_id)
-        if (order.onec_sync_claim or "") != claim:
-            return {
-                "ok": False,
-                "skipped": True,
-                "reason": "stale_claim",
-                "order_id": str(order.pk),
-            }
-
-        if http_error is not None:
-            msg = str(http_error)[:512]
-            # Таймаут/сеть: документ мог создаться — статус error, повтор orderId допустим
-            retryable = http_error.status_code is None or http_error.status_code in _ORDER_RETRYABLE_STATUS
-            if http_error.status_code in _FATAL_STATUS:
-                retryable = False
-            status = Order.ONEC_SYNC_PENDING_REVIEW if http_error.status_code is None else Order.ONEC_SYNC_ERROR
-            _save_order_fields(
-                order,
-                onec_last_error=msg,
-                onec_sync_status=status,
-                onec_sync_claim="",
-            )
-            raise OneCOrderSyncError(msg, retryable=retryable, status_code=http_error.status_code)
-
-        assert result is not None
-        doc_id = str(result.get("documentId") or "").strip()
-        doc_number = str(result.get("documentNumber") or "").strip()
-        doc_type = str(result.get("documentType") or "").strip()
-        posted = bool(result.get("posted", False))
-
-        if not doc_id:
-            _save_order_fields(
-                order,
-                onec_sync_status=Order.ONEC_SYNC_PENDING_REVIEW,
-                onec_last_error="Ответ 1С без documentId — требуется сверка",
-                onec_sync_claim="",
-            )
-            return {
-                "ok": False,
-                "order_id": str(order.pk),
-                "reason": "missing_document_id",
-            }
-
+    if order.payment_type == Order.PAYMENT_ONLINE:
         if not paid:
-            order.onec_order_document_id = order.onec_order_document_id or doc_id
-            order.onec_paid = False
-            sync_status = Order.ONEC_SYNC_SYNCED
-        else:
-            order.onec_paid = True
-            sync_status = Order.ONEC_SYNC_PAID
+            return "online_awaiting_payment"
+        if order.payment_status != Order.PAYMENT_STATUS_PAID:
+            return "online_payment_not_confirmed"
+        return ""
+    if paid:
+        return "in_store_paid_not_sent"
+    return ""
 
-        if paid and not posted:
-            sync_status = Order.ONEC_SYNC_ERROR
-            last_error = "1С приняла paid=true, но документ не проведён (posted=false)"
-        else:
-            last_error = ""
 
-        _save_order_fields(
+def _create_response_problem(order, payload: dict[str, Any], result: dict[str, Any]) -> str:
+    """Пусто — ответ создания подтверждён; иначе код и причина для ручной сверки."""
+    if result.get("orderId") != payload["orderId"]:
+        return "order_id_mismatch: orderId в ответе 1С не совпадает с отправленным"
+    doc_id = result.get("documentId")
+    if not is_onec_uuid(doc_id):
+        return "bad_document_id: в ответе 1С нет корректного documentId — требуется сверка"
+    expected = DOCUMENT_TYPE_SALE if payload["paid"] else DOCUMENT_TYPE_CUSTOMER_ORDER
+    if result.get("documentType") != expected:
+        got = str(result.get("documentType") or "")[:64]
+        return f"document_type_mismatch: ожидался «{expected}», получен «{got}»"
+    number = result.get("documentNumber")
+    if not isinstance(number, str) or not number.strip():
+        return "bad_response: в ответе 1С нет documentNumber"
+    for key in ("created", "posted"):
+        if not isinstance(result.get(key), bool):
+            return f"bad_response: поле {key} в ответе 1С не boolean"
+    if order.onec_document_id and order.onec_document_id != doc_id:
+        return "document_id_mismatch: 1С вернула другой documentId для того же orderId"
+    return ""
+
+
+def _cancel_response_problem(result: dict[str, Any], *, order_id_1c: str, expected_document_id: str) -> str:
+    if result.get("orderId") != order_id_1c:
+        return "cancel_order_id_mismatch: orderId в ответе отмены не совпадает с исходным"
+    if result.get("cancelled") is not True and result.get("alreadyCancelled") is not True:
+        return "cancel_not_confirmed: 1С не подтвердила отмену (cancelled/alreadyCancelled ≠ true)"
+    doc_id = result.get("documentId")
+    if expected_document_id and doc_id is not None and doc_id != expected_document_id:
+        return "cancel_document_id_mismatch: documentId в ответе отмены не совпадает с сохранённым"
+    return ""
+
+
+def _create_request_problem(order, paid: bool) -> dict[str, Any] | None:
+    """Проверки бизнес-события до постановки операции создания (под блокировкой заказа)."""
+    from apps.orders.models import OneCOperation, Order
+
+    from .operations import create_key
+
+    if order.is_cancelled():
+        return _skip(order, "order_cancelled")["result"]
+    if order.onec_sync_status == Order.ONEC_SYNC_CANCELLED:
+        _mark_review(order, "cancelled_in_onec", "Документ в 1С отменён; повторное создание запрещено")
+        return _skip(order, "cancelled_in_onec")["result"]
+    if paid and order.payment_type == Order.PAYMENT_ONLINE and order.onec_sync_status == Order.ONEC_SYNC_SYNCED:
+        _mark_review(
             order,
-            onec_order_document_id=order.onec_order_document_id,
-            onec_document_id=doc_id,
-            onec_document_number=doc_number or order.onec_document_number,
-            onec_document_type=doc_type or order.onec_document_type,
-            onec_paid=order.onec_paid,
-            onec_posted=posted,
-            onec_sync_status=sync_status,
-            onec_last_error=last_error,
-            onec_synced_at=timezone.now(),
-            onec_sync_claim="",
+            "online_paid_after_unpaid_document",
+            "В 1С уже принят документ с paid=false; повторная отправка с paid=true запрещена",
         )
-        return {
-            "ok": sync_status in (Order.ONEC_SYNC_SYNCED, Order.ONEC_SYNC_PAID),
-            "order_id": str(order.pk),
-            "paid": paid,
-            "documentId": doc_id,
-            "documentNumber": doc_number,
-            "documentType": doc_type,
-            "posted": posted,
-            "created": bool(result.get("created")),
-            "http_status": result.get("http_status"),
-        }
+        return _skip(order, "online_paid_after_unpaid_document")["result"]
+    if order.onec_sync_status in (Order.ONEC_SYNC_SYNCED, Order.ONEC_SYNC_PAID) and order.onec_document_id:
+        return _skip(order, "already_synced", ok=True, documentId=order.onec_document_id)["result"]
+    has_op = OneCOperation.objects.filter(business_key=create_key(order.pk)).exists()
+    if not has_op and not order.onec_payload_snapshot:
+        moment = _send_moment_problem(order, paid)
+        if moment:
+            return _skip(order, moment)["result"]
+    return None
+
+
+def _outcome_or_raise(outcome: dict[str, Any]) -> dict[str, Any]:
+    """Сбой HTTP → OneCOrderSyncError (как до журнала операций); повтор уже запланирован в журнале."""
+    if not outcome.get("ok") and "transient" in outcome:
+        raise OneCOrderSyncError(
+            outcome.get("error") or outcome.get("code") or "1C error",
+            retryable=bool(outcome["transient"]),
+            status_code=outcome.get("http_status"),
+            code=outcome.get("code", ""),
+        )
+    return outcome
+
+
+def _with_reason(outcome: dict[str, Any], order_id) -> dict[str, Any]:
+    from apps.orders.models import OneCOperation
+
+    outcome.setdefault("order_id", str(order_id))
+    if "reason" not in outcome:
+        reason = outcome.get("code") or ""
+        if reason == "waiting_create":
+            reason = "sync_in_flight"
+        outcome["reason"] = reason
+    status = outcome.get("status")
+    if status == OneCOperation.STATUS_SKIPPED:
+        outcome["skipped"] = True
+    elif status == OneCOperation.STATUS_ATTENTION:
+        outcome["pending_review"] = True
+        if outcome["reason"] == "closed":
+            outcome["reason"] = "pending_review"
+    elif status == OneCOperation.STATUS_FAILED:
+        outcome["blocked"] = True
+        outcome["skipped"] = True
+    if outcome.get("reason") == "busy":
+        outcome["reason"] = "sync_in_flight"
+    return outcome
 
 
 def sync_order_to_onec(
@@ -1168,222 +967,194 @@ def sync_order_to_onec(
     force: bool = False,
 ) -> dict[str, Any]:
     """
-    Создаёт/обновляет документ заказа в 1С.
-    HTTP вне длительного select_for_update.
+    Ставит (или находит) операцию создания заказа в журнале и выполняет одну попытку.
+    Повторы и проверка неоднозначного результата — повтором сохранённого JSON
+    по расписанию журнала (диспетчер Celery Beat). force — ручное решение после сверки.
     """
-    prepared = _prepare_sync_claim(order_id, paid=paid, force=force, client=client)
-    if prepared.get("skip"):
-        return prepared["result"]
+    from apps.orders.models import OneCOperation, Order
 
-    if prepared.get("needs_guest_reg") or prepared.get("needs_user_reg"):
-        if prepared.get("needs_guest_reg"):
-            reg = _finish_guest_registration(order_id, client=client)
-            if not reg.get("ok"):
-                return {
-                    "ok": False,
-                    "order_id": str(order_id),
-                    "reason": "guest_registration_failed",
-                    "blocked": bool(reg.get("blocked")),
-                    "pending_review": bool(reg.get("indeterminate")),
-                    "error": reg.get("error", ""),
-                }
-        else:
-            from apps.orders.models import Order
+    from . import operations
 
-            with transaction.atomic():
-                order = Order.objects.select_for_update().select_related("user", "user__profile").get(pk=order_id)
-                user = order.user
-            if user is None:
-                return {
-                    "ok": False,
-                    "order_id": str(order_id),
-                    "reason": "user_missing",
-                }
-            try:
-                result = register_user_in_onec(user, client=client)
-            except OneCRegistrationError as exc:
-                with transaction.atomic():
-                    order = Order.objects.select_for_update().get(pk=order_id)
-                    _save_order_fields(
-                        order,
-                        onec_sync_status=Order.ONEC_SYNC_BLOCKED,
-                        onec_last_error=exc.public_message[:512],
-                    )
-                return {
-                    "ok": False,
-                    "order_id": str(order_id),
-                    "blocked": True,
-                    "error": exc.public_message,
-                }
-            if not result.partner_id:
-                with transaction.atomic():
-                    order = Order.objects.select_for_update().get(pk=order_id)
-                    _save_order_fields(
-                        order,
-                        onec_sync_status=Order.ONEC_SYNC_PENDING_REVIEW,
-                        onec_last_error=(result.message or "Сверка ClientId")[:512],
-                    )
-                return {
-                    "ok": False,
-                    "order_id": str(order_id),
-                    "pending_review": True,
-                    "error": result.message,
-                }
-            with transaction.atomic():
-                order = Order.objects.select_for_update().get(pk=order_id)
-                _save_order_fields(order, onec_client_id=result.partner_id)
+    paid = bool(paid)
+    if not order_sync_enabled() and client is None:
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=order_id)
+            if not order.onec_payload_snapshot:
+                _save_order_fields(
+                    order,
+                    onec_sync_status=Order.ONEC_SYNC_DISABLED,
+                    onec_last_error="ONE_C_ORDER_SYNC_ENABLED/ONE_C_API_ENABLED выключены",
+                )
+        return {"ok": False, "skipped": True, "reason": "sync_disabled", "order_id": str(order_id)}
 
-        prepared = _prepare_sync_claim(order_id, paid=paid, force=force, client=client)
-        if prepared.get("skip"):
-            return prepared["result"]
-        if prepared.get("needs_guest_reg") or prepared.get("needs_user_reg"):
-            return {
-                "ok": False,
-                "order_id": str(order_id),
-                "reason": "registration_incomplete",
-            }
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(pk=order_id)
+        problem = _create_request_problem(order, paid)
+        if problem is not None:
+            return problem
+        op = operations.ensure_create_operation(order, paid=paid)
+    if force and op.status in (
+        OneCOperation.STATUS_ATTENTION,
+        OneCOperation.STATUS_REJECTED,
+        OneCOperation.STATUS_FAILED,
+    ):
+        operations.reopen_operation(op, note="force: повтор сохранённого JSON после сверки")
+    outcome = operations.process_operation(op.pk, client=client, force=force)
+    return _outcome_or_raise(_with_reason(outcome, order_id))
 
-    claim = prepared["claim"]
-    payload = prepared["payload"]
-    api = client or OneCClient()
-    http_error = None
-    result = None
-    try:
-        result = api.create_or_update_order(payload)
-    except OneCClientError as exc:
-        http_error = exc
-        logger.warning(
-            "1C order sync HTTP failed order=%s status=%s",
-            prepared.get("order_number"),
-            exc.status_code,
+
+def schedule_order_sync(order, *, paid: bool):
+    """
+    Outbox: операция создания фиксируется в транзакции бизнес-события (оформление,
+    подтверждение оплаты); отправка — после commit, при сбое брокера — диспетчером.
+    """
+    from apps.orders.models import Order
+
+    from . import operations
+
+    if not order_sync_enabled():
+        Order.objects.filter(pk=order.pk, onec_sync_status="").update(
+            onec_sync_status=Order.ONEC_SYNC_DISABLED,
+            onec_last_error="ONE_C_ORDER_SYNC_ENABLED/ONE_C_API_ENABLED выключены",
         )
-
-    return _apply_sync_result(
-        order_id,
-        claim=claim,
-        paid=bool(prepared["paid"]),
-        result=result,
-        http_error=http_error,
-    )
+        return None
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().get(pk=order.pk)
+        if _create_request_problem(locked, bool(paid)) is not None:
+            return None
+        op = operations.ensure_create_operation(locked, paid=bool(paid))
+        if locked.onec_sync_status in ("", Order.ONEC_SYNC_DISABLED):
+            _save_order_fields(locked, onec_sync_status=Order.ONEC_SYNC_PENDING, onec_last_error="")
+    op_pk = op.pk
+    transaction.on_commit(lambda: operations.dispatch_operation_async(op_pk))
+    return op
 
 
 def cancel_order_in_onec(
     order_id,
     *,
     client: OneCClient | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
-    """POST cancel вне длительной транзакции. Возврат денег не выполняется."""
+    """
+    Отмена в 1С с исходными orderId и paid. Успех — только cancelled=true или
+    alreadyCancelled=true с тем же orderId; после этого заказ закрывается локально
+    и снимается резерв. 409 → без автоповторов, покупателю отмена не подтверждается.
+    """
+    from apps.orders.models import OneCOperation, Order
+
+    from . import operations
+
+    order = Order.objects.get(pk=order_id)
+    op = OneCOperation.objects.filter(business_key=operations.cancel_key(order.pk)).first()
+    if op is None:
+        if order.onec_sync_status == Order.ONEC_SYNC_CANCELLED:
+            return _skip(order, "already_cancelled_in_onec", ok=True)["result"]
+        if not order.is_cancelled():
+            return _skip(order, "order_not_cancelled")["result"]
+        if not order.onec_payload_snapshot and not OneCOperation.objects.filter(
+            business_key=operations.create_key(order.pk)
+        ).exists():
+            return _skip(order, "never_synced", ok=True)["result"]
+        if not order_sync_enabled() and client is None:
+            return _skip(order, "sync_disabled")["result"]
+        op = operations.ensure_cancel_operation_for_cancelled_order(order.pk)
+        if op is None:
+            return _skip(order, "no_document_created", ok=True)["result"]
+    if force and op.status in (
+        OneCOperation.STATUS_ATTENTION,
+        OneCOperation.STATUS_REJECTED,
+        OneCOperation.STATUS_FAILED,
+    ):
+        operations.reopen_operation(op, note="force: повтор отмены после сверки")
+    outcome = operations.process_operation(op.pk, client=client, force=force)
+    return _outcome_or_raise(_with_reason(outcome, order_id))
+
+
+def _reconcile_since():
+    raw = str(getattr(settings, "ONE_C_RECONCILE_SINCE", "") or "").strip()
+    if not raw:
+        return None
+    value = parse_datetime(raw)
+    if value is None:
+        return None
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, MOSCOW_TZ)
+    return value
+
+
+def _reconcile_paid(order) -> bool:
     from apps.orders.models import Order
 
-    with transaction.atomic():
-        order = Order.objects.select_for_update().get(pk=order_id)
-        if order.onec_sync_status == Order.ONEC_SYNC_CANCELLED:
-            return {
-                "ok": True,
-                "skipped": True,
-                "reason": "already_cancelled_in_onec",
-                "order_id": str(order.pk),
-            }
-        if not order.onec_document_id and not order.onec_payload_snapshot:
-            return {
-                "ok": True,
-                "skipped": True,
-                "reason": "never_synced",
-                "order_id": str(order.pk),
-            }
-        if not order_sync_enabled() and client is None:
-            return {
-                "ok": False,
-                "skipped": True,
-                "reason": "sync_disabled",
-                "order_id": str(order.pk),
-            }
-        try:
-            assert_onec_base_url_configured()
-        except OneCOrderSyncBlocked as exc:
-            _save_order_fields(
-                order,
-                onec_sync_status=Order.ONEC_SYNC_BLOCKED,
-                onec_last_error=str(exc)[:512],
-            )
-            return {
-                "ok": False,
-                "blocked": True,
-                "reason": str(exc),
-                "order_id": str(order.pk),
-            }
+    snap_paid = (order.onec_payload_snapshot or {}).get("paid")
+    if isinstance(snap_paid, bool):
+        return snap_paid
+    return order.payment_type == Order.PAYMENT_ONLINE
 
-        if order.onec_sync_status == Order.ONEC_SYNC_PENDING and (order.onec_sync_claim or "").strip():
-            return {
-                "ok": False,
-                "skipped": True,
-                "reason": "sync_in_flight",
-                "order_id": str(order.pk),
-            }
 
-        paid = bool(order.onec_paid)
-        order_id_1c = str((order.onec_payload_snapshot or {}).get("orderId") or order.pk)
-        claim = uuid.uuid4().hex
-        _save_order_fields(
-            order,
-            onec_sync_status=Order.ONEC_SYNC_PENDING,
-            onec_sync_claim=claim,
+def reconcile_onec_orders(*, limit: int | None = None) -> dict[str, Any]:
+    """
+    Сверка (Celery Beat) для заказов с created_at >= ONE_C_RECONCILE_SINCE:
+    ставит в журнал операции, которые должны были появиться, но не появились
+    (событие до журнала операций, потеря задачи), и локально отменённые заказы,
+    документ которых мог остаться в 1С. Сама в 1С не ходит — отправляет диспетчер.
+    Заказы со статусом disabled/blocked/pending_review/error не трогает.
+    """
+    from apps.orders.models import OneCOperation, Order
+
+    from . import operations
+
+    if not getattr(settings, "ONE_C_RECONCILE_ENABLED", False):
+        return {"skipped": True, "reason": "reconcile_disabled"}
+    if not order_sync_enabled():
+        return {"skipped": True, "reason": "sync_disabled"}
+    since = _reconcile_since()
+    if since is None:
+        return {"skipped": True, "reason": "since_not_configured"}
+
+    batch = max(1, int(limit or getattr(settings, "ONE_C_RECONCILE_BATCH", 50) or 50))
+    quiet = timezone.now() - timedelta(seconds=int(getattr(settings, "ONE_C_RECONCILE_QUIET_SECONDS", 900) or 900))
+    cancelled_q = Q(status=Order.STATUS_CLOSED, closure_result=Order.CLOSURE_CANCELLED) | Q(
+        status=Order.STATUS_CANCELLED
+    )
+    stats = {"create_ops_created": 0, "cancel_ops_created": 0}
+    with_create_op = OneCOperation.objects.filter(kind=OneCOperation.KIND_CREATE_ORDER).values("order_id")
+    with_cancel_op = OneCOperation.objects.filter(kind=OneCOperation.KIND_CANCEL_ORDER).values("order_id")
+    base = Order.objects.filter(created_at__gte=since)
+
+    active = base.exclude(cancelled_q).exclude(status=Order.STATUS_CLOSED).exclude(pk__in=with_create_op)
+    create_qs = active.filter(
+        Q(onec_sync_status="", created_at__lte=quiet) & ~Q(payment_type=Order.PAYMENT_ONLINE)
+        | Q(
+            onec_sync_status="",
+            payment_type=Order.PAYMENT_ONLINE,
+            payment_status=Order.PAYMENT_STATUS_PAID,
+            updated_at__lte=quiet,
         )
+        | Q(onec_sync_status=Order.ONEC_SYNC_PENDING, updated_at__lte=quiet)
+    ).order_by("created_at")[:batch]
+    for order in create_qs:
+        with transaction.atomic():
+            locked = Order.objects.select_for_update().get(pk=order.pk)
+            paid = _reconcile_paid(locked)
+            if _create_request_problem(locked, paid) is not None:
+                continue
+            operations.ensure_create_operation(locked, paid=paid)
+        stats["create_ops_created"] += 1
 
-    api = client or OneCClient()
-    try:
-        result = api.cancel_order(order_id=order_id_1c, paid=paid)
-        http_error = None
-    except OneCClientError as exc:
-        result = None
-        http_error = exc
-
-    with transaction.atomic():
-        order = Order.objects.select_for_update().get(pk=order_id)
-        if (order.onec_sync_claim or "") != claim:
-            return {
-                "ok": False,
-                "skipped": True,
-                "reason": "stale_claim",
-                "order_id": str(order.pk),
-            }
-        if http_error is not None:
-            retryable = http_error.status_code is None or http_error.status_code in _ORDER_RETRYABLE_STATUS
-            if http_error.status_code in _FATAL_STATUS:
-                retryable = False
-            _save_order_fields(
-                order,
-                onec_last_error=str(http_error)[:512],
-                onec_sync_status=Order.ONEC_SYNC_ERROR,
-                onec_sync_claim="",
-            )
-            raise OneCOrderSyncError(
-                str(http_error),
-                retryable=retryable,
-                status_code=http_error.status_code,
-            )
-
-        assert result is not None
-        fields = {
-            "onec_sync_status": Order.ONEC_SYNC_CANCELLED,
-            "onec_last_error": "",
-            "onec_synced_at": timezone.now(),
-            "onec_sync_claim": "",
-        }
-        if result.get("documentId"):
-            fields["onec_document_id"] = str(result["documentId"])
-        if result.get("documentNumber"):
-            fields["onec_document_number"] = str(result["documentNumber"])
-        if result.get("documentType"):
-            fields["onec_document_type"] = str(result["documentType"])
-        _save_order_fields(order, **fields)
-        return {
-            "ok": True,
-            "order_id": str(order.pk),
-            "cancelled": bool(result.get("cancelled", True)),
-            "alreadyCancelled": bool(result.get("alreadyCancelled", False)),
-            "paid": paid,
-        }
+    cancel_ids = (
+        base.filter(cancelled_q)
+        .exclude(onec_payload_snapshot={})
+        .exclude(pk__in=with_cancel_op)
+        .filter(onec_sync_status__in=(Order.ONEC_SYNC_SYNCED, Order.ONEC_SYNC_PAID, Order.ONEC_SYNC_PENDING))
+        .filter(updated_at__lte=quiet)
+        .order_by("created_at")
+        .values_list("pk", flat=True)[:batch]
+    )
+    for pk in cancel_ids:
+        if operations.ensure_cancel_operation_for_cancelled_order(pk) is not None:
+            stats["cancel_ops_created"] += 1
+    return stats
 
 
 def push_order_to_onec(order: Any, *, client: Any = None) -> dict[str, Any]:
