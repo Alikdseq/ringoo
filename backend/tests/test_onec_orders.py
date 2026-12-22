@@ -7,9 +7,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
-from django.db import connection
 from django.test import TestCase, TransactionTestCase, override_settings
-from django.test.utils import CaptureQueriesContext
 
 from apps.orders.models import Order, OrderItem
 from apps.orders.services import cancel_order_and_release_stock
@@ -20,7 +18,6 @@ from apps.users.models import UserProfile
 from integrations.onec.client import OneCClient, OneCClientError
 from integrations.onec.importer import diagnose_stale_blank_series_stocks
 from integrations.onec.orders import (
-    OneCOrderSyncBlocked,
     plan_and_reserve_at_store,
     resolve_warehouse_id,
     sync_order_to_onec,
@@ -330,6 +327,57 @@ class OneCOrdersSyncTests(TestCase):
         cancel_order_and_release_stock(order, reason="test")
         row = Stock.objects.get(product=self.product, store=self.store, onec_series_id="")
         self.assertEqual(row.reserved_quantity, 0)
+
+    @override_settings(
+        ONE_C_SYNC_PARTNER_ON_REGISTER=False,
+        ONE_C_ORDER_SYNC_ENABLED=True,
+    )
+    def test_user_order_registers_partner_before_sending_order(self):
+        from apps.orders.models import OneCOperation
+
+        user = User.objects.create_user(
+            phone="79001110020",
+            password="pass12345",
+            first_name="Иван",
+            last_name="Иванов",
+        )
+        UserProfile.objects.create(
+            user=user,
+            first_name="Иван",
+            last_name="Иванов",
+        )
+        order = self._order(user=user)
+        api = MagicMock()
+        api.register_partner.return_value = {
+            "partnerId": CLIENT_ID,
+            "created": True,
+            "http_status": 201,
+        }
+        api.create_or_update_order.side_effect = lambda payload: {
+            "orderId": payload["orderId"],
+            "documentId": DOC_ORDER,
+            "documentNumber": "TEST-001",
+            "documentType": "ЗаказКлиента",
+            "created": True,
+            "posted": False,
+            "http_status": 201,
+        }
+        result = sync_order_to_onec(order.pk, paid=False, client=api)
+        self.assertTrue(result["ok"])
+        api.register_partner.assert_called_once()
+        api.create_or_update_order.assert_called_once()
+        sent_payload = api.create_or_update_order.call_args.args[0]
+        self.assertEqual(sent_payload["ClientId"], CLIENT_ID)
+        user.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(user.onec_partner_id, CLIENT_ID)
+        self.assertEqual(order.onec_client_id, CLIENT_ID)
+        self.assertEqual(order.onec_sync_status, Order.ONEC_SYNC_SYNCED)
+        registration = OneCOperation.objects.get(
+            kind=OneCOperation.KIND_REGISTER_PARTNER,
+            user=user,
+        )
+        self.assertEqual(registration.status, OneCOperation.STATUS_SUCCEEDED)
 
 
 class OneCUrlUtilsTests(TestCase):
