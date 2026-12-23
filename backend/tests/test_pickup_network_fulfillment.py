@@ -1,6 +1,6 @@
 """
-Самовывоз: точка получения может обеспечиваться сетью розницы
-(+ tech-sklad только для Ватутина). Остатки источников не смешиваются.
+Самовывоз: точка получения может обеспечиваться сетью розницы и tech-sklad
+по очереди pickup_source_priority.json. Остатки источников не смешиваются.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _mk():
     )
     vlad = Store.objects.create(
         name="Владикавказская",
-        slug=f"vlad-{Store.objects.count()}",
+        slug="vladikavkazskaya-35",
         city="Владикавказ",
         address="ул. Владикавказская",
         is_active=True,
@@ -49,7 +49,7 @@ def _mk():
     )
     beslan = Store.objects.create(
         name="Беслан, Сигова",
-        slug=f"beslan-{Store.objects.count()}",
+        slug="beslan-sigova-52",
         city="Беслан",
         address="ул. Сигова",
         is_active=True,
@@ -205,23 +205,19 @@ class PickupNetworkFulfillmentTests(TestCase):
         sources = {str(i.source_store_id) for i in order.items.all()}
         self.assertEqual(sources, {str(self.vlad.id), str(self.vatutina.id)})
 
-    def test_warehouse_only_item_allows_vatutina_not_other_retail(self):
-        """Склад → только Ватутина; произвольный retail без локального остатка — нет."""
+    def test_warehouse_only_item_available_for_any_configured_pickup(self):
+        """Склад участвует в очереди каждой точки из JSON, а не только Ватутина."""
         _stock(self.phone, self.vlad, 2)
         _stock(self.headphones, self.tech, 2)
 
-        self.assertTrue(
-            can_fulfill_pickup_quantity(
-                product_id=self.headphones.pk, quantity=2, pickup_store=self.vatutina
+        for pickup in (self.vatutina, self.vlad, self.beslan):
+            self.assertTrue(
+                can_fulfill_pickup_quantity(
+                    product_id=self.headphones.pk, quantity=2, pickup_store=pickup
+                )
             )
-        )
-        self.assertFalse(
-            can_fulfill_pickup_quantity(
-                product_id=self.headphones.pk, quantity=2, pickup_store=self.vlad
-            )
-        )
 
-        blocked = self.client.post(
+        ok = self.client.post(
             "/api/v1/orders/",
             _order_payload(
                 self.vlad,
@@ -232,22 +228,10 @@ class PickupNetworkFulfillmentTests(TestCase):
             ),
             format="json",
         )
-        self.assertEqual(blocked.status_code, 400)
-
-        ok = self.client.post(
-            "/api/v1/orders/",
-            _order_payload(
-                self.vatutina,
-                [
-                    {"product": self.phone, "quantity": 1, "price": "1000.00"},
-                    {"product": self.headphones, "quantity": 2, "price": "500.00"},
-                ],
-            ),
-            format="json",
-        )
         self.assertEqual(ok.status_code, 201, ok.content)
         order = Order.objects.get(pk=ok.json()["id"])
-        self.assertEqual(order.store_id, self.vatutina.id)
+        self.assertEqual(order.store_id, self.vlad.id)
+        self.assertEqual(order.transfer_state, Order.TRANSFER_AWAITING_ARRIVAL)
         by_source = {
             (str(i.product_id), str(i.source_store_id)): i.quantity
             for i in order.items.all()
@@ -255,15 +239,16 @@ class PickupNetworkFulfillmentTests(TestCase):
         self.assertEqual(by_source[(str(self.phone.id), str(self.vlad.id))], 1)
         self.assertEqual(by_source[(str(self.headphones.id), str(self.tech.id))], 2)
 
-    def test_other_store_still_cannot_pull_warehouse_alone(self):
+    def test_retail_pickup_pulls_warehouse_alone(self):
         _stock(self.phone, self.tech, 3)
-        with self.assertRaises(InsufficientStockAtStore):
-            plan_and_reserve_for_pickup(
-                product=self.phone,
-                quantity=1,
-                price=Decimal("1000.00"),
-                pickup_store=self.vlad,
-            )
+        lines, needs = plan_and_reserve_for_pickup(
+            product=self.phone,
+            quantity=1,
+            price=Decimal("1000.00"),
+            pickup_store=self.vlad,
+        )
+        self.assertTrue(needs)
+        self.assertEqual([str(line["source_store_id"]) for line in lines], [str(self.tech.id)])
 
     def test_split_qty_across_retail_sources(self):
         _stock(self.phone, self.vlad, 3)

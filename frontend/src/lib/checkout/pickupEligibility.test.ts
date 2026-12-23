@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Store } from '@/types';
-import {
-  getDisabledStoreIdsForCart,
-  VATUTINA_PICKUP_SLUG,
-} from './pickupEligibility';
+import { getDisabledStoreIdsForCart } from './pickupEligibility';
 
 function store(partial: Partial<Store> & Pick<Store, 'id' | 'slug' | 'name'>): Store {
   return {
@@ -15,7 +12,7 @@ function store(partial: Partial<Store> & Pick<Store, 'id' | 'slug' | 'name'>): S
   };
 }
 
-const vatutina = store({ id: 'vat', slug: VATUTINA_PICKUP_SLUG, name: 'Ватутина' });
+const vatutina = store({ id: 'vat', slug: 'vatutina-33', name: 'Ватутина' });
 const vlad = store({ id: 'vlad', slug: 'vladikavkazskaya-35', name: 'Владикавказская' });
 const beslan = store({ id: 'bes', slug: 'beslan-sigova-52', name: 'Беслан' });
 const warehouse = store({
@@ -55,7 +52,7 @@ describe('getDisabledStoreIdsForCart', () => {
     expect(disabled).toEqual(['wh']);
   });
 
-  it('scenario B: retail + warehouse-only → only Vatutina', () => {
+  it('scenario B: retail + warehouse-only → every retail pickup enabled', () => {
     const disabled = getDisabledStoreIdsForCart({
       stores: [vatutina, vlad, beslan, warehouse],
       qtyByProduct: new Map([
@@ -81,11 +78,10 @@ describe('getDisabledStoreIdsForCart', () => {
       deliveryType: 'pickup',
       stockPendingOrError: false,
     });
-    expect(disabled.sort()).toEqual(['bes', 'vlad', 'wh'].sort());
-    expect(disabled).not.toContain('vat');
+    expect(disabled).toEqual(['wh']);
   });
 
-  it('scenario C: warehouse-only → only Vatutina', () => {
+  it('scenario C: warehouse-only → every retail pickup enabled', () => {
     const disabled = getDisabledStoreIdsForCart({
       stores: [vatutina, vlad, warehouse],
       qtyByProduct: new Map([['phone', 1]]),
@@ -101,7 +97,26 @@ describe('getDisabledStoreIdsForCart', () => {
       deliveryType: 'pickup',
       stockPendingOrError: false,
     });
-    expect(disabled.sort()).toEqual(['vlad', 'wh'].sort());
+    expect(disabled).toEqual(['wh']);
+  });
+
+  it('pickup: retail + warehouse below need → store disabled', () => {
+    const disabled = getDisabledStoreIdsForCart({
+      stores: [vatutina, vlad],
+      qtyByProduct: new Map([['phone', 3]]),
+      stockByProduct: new Map([
+        [
+          'phone',
+          {
+            results: [{ store: 'vlad', available_quantity: 1 }],
+            internalWarehouseAvailable: 1,
+          },
+        ],
+      ]),
+      deliveryType: 'pickup',
+      stockPendingOrError: false,
+    });
+    expect(disabled.sort()).toEqual(['vat', 'vlad'].sort());
   });
 
   it('scenario D: single retail stock → other retail still selectable via transfer', () => {

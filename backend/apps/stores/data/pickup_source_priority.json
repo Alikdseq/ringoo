@@ -1,0 +1,86 @@
+{
+  "version": 3,
+  "distance_method": "haversine_straight_line",
+  "pickup_source_priority": {
+    "ardon-sovetov-1": [
+      "beslan-sigova-52",
+      "vladikavkazskaya-35",
+      "kosta-288",
+      "kosta-199",
+      "dovatora-5",
+      "kirova-41",
+      "vatutina-33",
+      "tech-sklad"
+    ],
+    "beslan-sigova-52": [
+      "vladikavkazskaya-35",
+      "kosta-288",
+      "ardon-sovetov-1",
+      "kosta-199",
+      "kirova-41",
+      "tech-sklad",
+      "vatutina-33",
+      "dovatora-5"
+    ],
+    "vatutina-33": [
+      "tech-sklad",
+      "kirova-41",
+      "kosta-199",
+      "dovatora-5",
+      "kosta-288",
+      "vladikavkazskaya-35",
+      "beslan-sigova-52",
+      "ardon-sovetov-1"
+    ],
+    "vladikavkazskaya-35": [
+      "kosta-288",
+      "kosta-199",
+      "kirova-41",
+      "dovatora-5",
+      "vatutina-33",
+      "tech-sklad",
+      "beslan-sigova-52",
+      "ardon-sovetov-1"
+    ],
+    "dovatora-5": [
+      "kosta-199",
+      "vatutina-33",
+      "kirova-41",
+      "tech-sklad",
+      "vladikavkazskaya-35",
+      "kosta-288",
+      "beslan-sigova-52",
+      "ardon-sovetov-1"
+    ],
+    "kirova-41": [
+      "tech-sklad",
+      "vatutina-33",
+      "kosta-199",
+      "dovatora-5",
+      "kosta-288",
+      "vladikavkazskaya-35",
+      "beslan-sigova-52",
+      "ardon-sovetov-1"
+    ],
+    "kosta-199": [
+      "kirova-41",
+      "vatutina-33",
+      "tech-sklad",
+      "dovatora-5",
+      "kosta-288",
+      "vladikavkazskaya-35",
+      "beslan-sigova-52",
+      "ardon-sovetov-1"
+    ],
+    "kosta-288": [
+      "vladikavkazskaya-35",
+      "kosta-199",
+      "kirova-41",
+      "tech-sklad",
+      "vatutina-33",
+      "dovatora-5",
+      "beslan-sigova-52",
+      "ardon-sovetov-1"
+    ]
+  }
+}

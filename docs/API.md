@@ -89,7 +89,7 @@ Content-Type: application/json
 ### Заказы
 
 - `GET /api/v1/orders/` - Список заказов пользователя
-- `POST /api/v1/orders/` - Создать заказ (`consent_personal_data`, `consent_offer` обязательны; `consent_marketing` опционален)
+- `POST /api/v1/orders/` - Создать заказ (`consent_personal_data`, `consent_offer` обязательны; `consent_marketing` опционален). Самовывоз: резерв сначала в выбранном магазине, остаток — по очереди точек из `backend/apps/stores/data/pickup_source_priority.json` (включая `tech-sklad` на его позиции); у каждой позиции свой `source_store`, при нехватке заказ не создаётся (`400`). Доставка — только остаток выбранного магазина.
 - `GET /api/v1/orders/{id}/` - Детали заказа
 - `POST /api/v1/orders/status/` - Статус заказа по номеру + телефону (урезанный без guest_token)
 - `POST /api/v1/orders/{id}/cancel/` - Отмена своего заказа (гость: `order_number`, `phone`, `guest_token`).

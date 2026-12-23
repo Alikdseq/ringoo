@@ -176,7 +176,8 @@ class Stage5VatutinaTransferTests(TestCase):
         )
         self.assertEqual(resp.status_code, 400)
 
-    def test_other_store_cannot_use_warehouse(self):
+    def test_store_without_priority_queue_cannot_use_warehouse(self):
+        """Точки нет в pickup_source_priority.json → только собственный остаток."""
         _stock(self.product, self.tech, 5)
         resp = self.client.post(
             "/api/v1/orders/",

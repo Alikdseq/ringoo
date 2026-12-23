@@ -426,9 +426,7 @@ def _save_order_fields(order, **fields) -> None:
     order.save(update_fields=[*fields.keys()])
 
 
-# Stage 5: самовывоз Ватутина может добирать остаток с внутреннего склада.
 INTERNAL_WAREHOUSE_SLUG = "tech-sklad"
-TRANSFER_PICKUP_SLUGS = frozenset({"vatutina-33"})
 
 
 class InsufficientStockAtStore(Exception):
@@ -562,6 +560,46 @@ def plan_and_reserve_at_store(
     return lines
 
 
+def _pickup_source_stores(pickup_store, *, lock: bool) -> list:
+    """
+    Активные источники резерва для точки выдачи в порядке pickup_source_priority.json
+    (сама точка выдачи не входит). Неизвестные и неактивные slug пропускаются.
+
+    lock=True блокирует строки Store точки выдачи и всех источников одним запросом
+    в порядке pk до работы со Stock: очереди разных точек обходят магазины в разном
+    порядке, и поштучная блокировка по очереди давала бы взаимные дедлоки.
+    """
+    from apps.stores.models import Store
+    from apps.stores.pickup_priority import pickup_source_slugs
+
+    pickup_id = pickup_store.pk if hasattr(pickup_store, "pk") else pickup_store
+    pickup_slug = getattr(pickup_store, "slug", "") or ""
+    slugs = [s for s in pickup_source_slugs(pickup_slug) if s != pickup_slug]
+
+    qs = Store.objects.filter(Q(pk=pickup_id) | Q(slug__in=slugs, is_active=True))
+    if lock:
+        # FOR NO KEY UPDATE: сериализует покупателей, но не блокирует отложенные проверки FK
+        # (INSERT StockMovement → store) у параллельной отмены — иначе дедлок на COMMIT в PostgreSQL.
+        qs = qs.select_for_update(no_key=True)
+    by_slug = {store.slug: store for store in qs.order_by("pk")}
+
+    sources = []
+    skipped = []
+    for slug in slugs:
+        store = by_slug.get(slug)
+        if store is None or store.pk == pickup_id:
+            skipped.append(slug)
+            continue
+        sources.append(store)
+    if skipped:
+        logger.warning(
+            "pickup_priority result=sources_skipped pickup=%s skipped=%s reason=missing_or_inactive",
+            pickup_slug,
+            ",".join(skipped),
+        )
+    return sources
+
+
 def plan_and_reserve_for_pickup(
     *,
     product,
@@ -572,96 +610,43 @@ def plan_and_reserve_for_pickup(
     """
     Самовывоз: точка выдачи = pickup_store, источники резерва могут отличаться.
 
-    Порядок источников:
-    1) локальный остаток pickup_store;
-    2) tech-sklad — только если pickup_store.slug ∈ TRANSFER_PICKUP_SLUGS;
-    3) остальные активные розничные магазины (is_warehouse=False), по city/name.
+    Порядок источников: локальный остаток pickup_store, затем точки строго в порядке
+    pickup_source_priority.json (tech-sklad — на своей позиции в общей очереди).
+    С каждого источника берётся min(доступно, осталось); один товар может собираться
+    из нескольких источников. Нехватка → InsufficientStockAtStore, откат — транзакцией caller.
 
-    Возвращает (lines, needs_transfer).
-    lines содержат source_store_id. Остатки склада и магазинов не смешиваются в одну цифру.
+    Возвращает (lines, needs_transfer); lines содержат source_store_id.
     """
-    from apps.stores.models import Store
-
     if quantity <= 0:
         return [], False
 
     pickup_id = pickup_store.pk if hasattr(pickup_store, "pk") else pickup_store
-    pickup_slug = getattr(pickup_store, "slug", "") or ""
+    sources = _pickup_source_stores(pickup_store, lock=True)
 
-    serials, blank = _plan_take_at_store(
-        product_id=product.pk, store_id=pickup_id, quantity=int(quantity)
-    )
-    taken = len(serials) + blank
-    remaining = int(quantity) - taken
+    remaining = int(quantity)
     needs_transfer = False
     lines: list[dict[str, Any]] = []
-
-    if taken:
+    for store_id in [pickup_id, *(s.pk for s in sources)]:
+        if remaining <= 0:
+            break
+        serials, blank = _plan_take_at_store(
+            product_id=product.pk, store_id=store_id, quantity=remaining
+        )
+        taken = len(serials) + blank
+        if taken <= 0:
+            continue
         lines.extend(
             _reserve_planned(
                 product=product,
                 price=price,
-                store_id=pickup_id,
+                store_id=store_id,
                 serials=serials,
                 blank_qty=blank,
                 source="plan_and_reserve_for_pickup",
             )
         )
-
-    if remaining > 0 and pickup_slug in TRANSFER_PICKUP_SLUGS:
-        # FOR NO KEY UPDATE: сериализует покупателей, но не блокирует отложенные проверки FK
-        # (INSERT StockMovement → store) у параллельной отмены — иначе дедлок на COMMIT в PostgreSQL.
-        internal = (
-            Store.objects.select_for_update(no_key=True)
-            .filter(slug=INTERNAL_WAREHOUSE_SLUG, is_active=True)
-            .first()
-        )
-        if internal is not None:
-            wh_serials, wh_blank = _plan_take_at_store(
-                product_id=product.pk, store_id=internal.pk, quantity=remaining
-            )
-            wh_taken = len(wh_serials) + wh_blank
-            if wh_taken:
-                lines.extend(
-                    _reserve_planned(
-                        product=product,
-                        price=price,
-                        store_id=internal.pk,
-                        serials=wh_serials,
-                        blank_qty=wh_blank,
-                        source="plan_and_reserve_for_pickup",
-                    )
-                )
-                remaining -= wh_taken
-                needs_transfer = True
-
-    if remaining > 0:
-        donor_stores = list(
-            Store.objects.select_for_update(no_key=True)
-            .filter(is_active=True, is_warehouse=False)
-            .exclude(pk=pickup_id)
-            .order_by("city", "name", "pk")
-        )
-        for donor in donor_stores:
-            if remaining <= 0:
-                break
-            d_serials, d_blank = _plan_take_at_store(
-                product_id=product.pk, store_id=donor.pk, quantity=remaining
-            )
-            d_taken = len(d_serials) + d_blank
-            if d_taken <= 0:
-                continue
-            lines.extend(
-                _reserve_planned(
-                    product=product,
-                    price=price,
-                    store_id=donor.pk,
-                    serials=d_serials,
-                    blank_qty=d_blank,
-                    source="plan_and_reserve_for_pickup",
-                )
-            )
-            remaining -= d_taken
+        remaining -= taken
+        if store_id != pickup_id:
             needs_transfer = True
 
     if remaining > 0 or not lines:
@@ -679,34 +664,18 @@ def can_fulfill_pickup_quantity(
     Проверка без резерва: можно ли обеспечить quantity для точки выдачи
     по тем же правилам, что plan_and_reserve_for_pickup.
     """
-    from apps.stores.models import Stock, Store
+    from apps.stores.models import Stock
 
     need = int(quantity)
     if need <= 0:
         return True
 
     pickup_id = pickup_store.pk if hasattr(pickup_store, "pk") else pickup_store
-    pickup_slug = getattr(pickup_store, "slug", "") or ""
-
     available = Stock.available_quantity_at_store(product_id, pickup_id)
-
-    if pickup_slug in TRANSFER_PICKUP_SLUGS:
-        internal = Store.objects.filter(
-            slug=INTERNAL_WAREHOUSE_SLUG, is_active=True
-        ).first()
-        if internal is not None:
-            available += Stock.available_quantity_at_store(product_id, internal.pk)
-
-    donor_ids = (
-        Store.objects.filter(is_active=True, is_warehouse=False)
-        .exclude(pk=pickup_id)
-        .values_list("pk", flat=True)
-    )
-    for donor_id in donor_ids:
-        available += Stock.available_quantity_at_store(product_id, donor_id)
+    for source in _pickup_source_stores(pickup_store, lock=False):
         if available >= need:
             return True
-
+        available += Stock.available_quantity_at_store(product_id, source.pk)
     return available >= need
 
 

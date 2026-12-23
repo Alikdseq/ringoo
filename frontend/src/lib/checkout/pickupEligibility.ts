@@ -5,11 +5,10 @@ export type ProductStockSnapshot = {
   internalWarehouseAvailable: number;
 };
 
-export const VATUTINA_PICKUP_SLUG = 'vatutina-33';
-
 /**
  * Точки, которые нельзя выбрать как точку получения/комплектации.
- * Самовывоз: сеть розницы; tech-sklad учитывается только для Ватутины.
+ * Самовывоз: сеть розницы + внутренний склад (backend собирает по очереди
+ * pickup_source_priority.json и окончательно проверяет при оформлении).
  * Доставка: только локальный остаток выбранного магазина.
  */
 export function getDisabledStoreIdsForCart(params: {
@@ -49,10 +48,7 @@ export function getDisabledStoreIdsForCart(params: {
           (sum, r) => sum + (r.available_quantity ?? 0),
           0
         );
-        const available =
-          store.slug === VATUTINA_PICKUP_SLUG
-            ? retailNetwork + (stock.internalWarehouseAvailable ?? 0)
-            : retailNetwork;
+        const available = retailNetwork + (stock.internalWarehouseAvailable ?? 0);
         if (available < need) {
           ok = false;
           break;

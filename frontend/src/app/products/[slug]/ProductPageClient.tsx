@@ -397,7 +397,7 @@ function ProductContent({ product }: { product: ProductDetail }): ReactElement {
                         <div>
                           <p className="font-medium text-foreground">Склад</p>
                           <p className="text-xs text-foreground-muted">
-                            Внутренний склад · самовывоз через Ватутина
+                            Внутренний склад · самовывоз в любом магазине
                           </p>
                         </div>
                         <span className="text-xs text-foreground-muted">

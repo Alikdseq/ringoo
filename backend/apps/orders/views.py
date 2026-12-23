@@ -301,7 +301,7 @@ class OrderListCreateView(APIView):
                     plan_and_reserve_for_pickup,
                 )
 
-                # Самовывоз: точка выдачи + возможные источники (retail / tech-sklad→Ватутина).
+                # Самовывоз: точка выдачи + источники по очереди pickup_source_priority.json.
                 # Доставка: комплектация только в выбранном магазине.
                 if not store_id:
                     raise InsufficientStockError()

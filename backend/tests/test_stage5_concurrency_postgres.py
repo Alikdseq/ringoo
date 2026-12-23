@@ -46,7 +46,7 @@ def _catalog(*, vat_qty: int, tech_qty: int):
         is_active=True,
         is_serial=False,
     )
-    # Сценарий требует именно точки vatutina-33 и склада tech-sklad (TRANSFER_PICKUP_SLUGS):
+    # Сценарий требует именно точки vatutina-33 и склада tech-sklad (очередь pickup_source_priority.json):
     # на свежей БД их создают миграции stores.0003/0008 — берём их, а не точки с суффиксом.
     vatutina, _ = Store.objects.update_or_create(
         slug="vatutina-33",
