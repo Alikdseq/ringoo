@@ -125,9 +125,10 @@ class FixPackBCancelContractTests(TestCase):
         self.assertEqual(stock.quantity, qty_before)
         self.assertEqual(stock.reserved_quantity, 0)
 
-    def test_fsm_completed_releases_reserve_without_qty_change(self):
+    def test_fsm_completed_releases_reserve_and_deducts_once(self):
         order, _, _, stock = _order(user=self.user, reserved=1)
         qty_before = stock.quantity
+        sold = sum(order.items.values_list("quantity", flat=True))
         locked = transition_order_status(
             order,
             Order.STATUS_CLOSED,
@@ -136,9 +137,9 @@ class FixPackBCancelContractTests(TestCase):
         )
         self.assertTrue(locked.is_fulfilled())
         stock.refresh_from_db()
-        self.assertEqual(stock.quantity, qty_before)
+        self.assertEqual(stock.quantity, qty_before - sold)
         self.assertEqual(stock.reserved_quantity, 0)
-        # повторное completed — без повторного снятия
+        # повторное completed — без повторного снятия и списания
         stock.reserved_quantity = 3
         stock.save(update_fields=["reserved_quantity"])
         transition_order_status(
@@ -149,6 +150,7 @@ class FixPackBCancelContractTests(TestCase):
         )
         stock.refresh_from_db()
         self.assertEqual(stock.reserved_quantity, 3)
+        self.assertEqual(stock.quantity, qty_before - sold)
 
     def test_forbidden_cancel_after_completed(self):
         order, _, _, stock = _order(user=self.user, reserved=0)

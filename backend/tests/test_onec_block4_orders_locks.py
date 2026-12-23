@@ -77,7 +77,7 @@ def product_slug_suffix():
 
 
 class CompletedReleasesReserveTests(TestCase):
-    def test_completed_releases_reserve_keeps_quantity(self):
+    def test_completed_releases_reserve_and_deducts_quantity(self):
         order, stock, _product, _store = _make_order_with_reserve(qty=2, reserved=2)
         transition_order_status(
             order,
@@ -89,7 +89,7 @@ class CompletedReleasesReserveTests(TestCase):
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_CLOSED)
         self.assertEqual(order.closure_result, Order.CLOSURE_COMPLETED)
-        self.assertEqual(stock.quantity, 10)
+        self.assertEqual(stock.quantity, 8)
         self.assertEqual(stock.reserved_quantity, 0)
 
     def test_completed_twice_idempotent(self):
@@ -98,7 +98,10 @@ class CompletedReleasesReserveTests(TestCase):
         transition_order_status(order, Order.STATUS_CLOSED, closure_result=Order.CLOSURE_COMPLETED)
         stock.refresh_from_db()
         self.assertEqual(stock.reserved_quantity, 0)
-        self.assertEqual(stock.quantity, 10)
+        self.assertEqual(stock.quantity, 9)
+        self.assertEqual(
+            StockMovement.objects.filter(operation=StockMovement.OP_DEDUCTION, order=order).count(), 1
+        )
         releases = StockMovement.objects.filter(
             idempotency_key__startswith=f"release:order:{order.pk}:",
             success=True,

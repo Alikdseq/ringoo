@@ -1,0 +1,635 @@
+"""
+Складской учёт по жизненному циклу заказа с 1С.
+
+Резерв каждой позиции принадлежит заказу и складу-источнику; ready проверяет именно его;
+completed снимает резерв и списывает quantity на складе-источнике (не на точке выдачи);
+cancelled только снимает резерв; снимок остатков 1С не списывает проданное второй раз.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+from unittest import mock
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from rest_framework.test import APIClient
+
+from apps.bonus.models import BonusTransaction
+from apps.orders.models import OneCInboundEvent, Order, OrderItem
+from apps.orders.services import cancel_order_and_release_stock
+from apps.orders.services.transitions import transition_order_status
+from apps.payments.models import Payment, PaymentRefund
+from apps.payments.services import apply_late_payment_policy
+from apps.products.models import Category, Product
+from apps.products.sync_models import OneCCatalogImportPlan, OneCCatalogSyncLog
+from apps.returns.models import MoneyRefund
+from apps.stores import stock_ops
+from apps.stores.models import Stock, StockMovement, Store
+from integrations.onec.importer import _plan_snapshot_as_of
+from integrations.onec.orders import (
+    CHECKOUT_RESERVE_REASON,
+    INTERNAL_WAREHOUSE_SLUG,
+    link_checkout_reservation,
+    order_reserve_problems,
+)
+from tests.test_stage5_vatutina_transfer import _order_payload, _stock
+
+URL = "/api/v1/integrations/1c/orders/status/"
+TOKEN = "test-onec-inbound-token-32chars-xx"
+
+
+def _auth():
+    return {"HTTP_X_ONEC_TOKEN": TOKEN}
+
+
+def _no_refund():
+    """Ни прямой возврат ЮKassa, ни возврат через модуль возвратов не вызываются."""
+    return (
+        mock.patch("integrations.yookassa.client.YooKassaClient.create_refund"),
+        mock.patch("apps.returns.services.initiate_money_refund"),
+    )
+
+
+@override_settings(ONE_C_INCOMING_TOKEN=TOKEN)
+class _Lifecycle(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.a = Store.objects.create(name="Точка выдачи A", slug="lc-a", address="a", city="c", is_active=True)
+        self.b = Store.objects.create(name="Магазин B", slug="lc-b", address="b", city="c", is_active=True)
+        self.c = Store.objects.create(name="Магазин C", slug="lc-c", address="c", city="c", is_active=True)
+        cat = Category.objects.create(title="LC", slug="lc-cat")
+        self.p1, self.p2, self.p3 = (
+            Product.objects.create(title=f"Товар {i}", slug=f"lc-p{i}", price=Decimal("100"), category=cat)
+            for i in (1, 2, 3)
+        )
+        for product in (self.p1, self.p2, self.p3):
+            for store in (self.a, self.b, self.c):
+                Stock.objects.create(product=product, store=store, quantity=5, onec_series_id="")
+        self.n = 0
+
+    def _order(
+        self,
+        lines,
+        *,
+        payment_type=Order.PAYMENT_CASH,
+        payment_status=Order.PAYMENT_STATUS_UNPAID,
+        status=Order.STATUS_PROCESSING,
+        link=True,
+        user=None,
+    ):
+        """Заказ с точкой выдачи A и резервом каждой позиции на её складе, как после checkout."""
+        self.n += 1
+        order = Order.objects.create(
+            order_number=f"ORD-LC-{self.n:04d}",
+            user=user,
+            full_name="Покупатель",
+            phone="+79000000000",
+            delivery_type=Order.DELIVERY_PICKUP,
+            store=self.a,
+            payment_type=payment_type,
+            payment_status=payment_status,
+            status=status,
+            total_amount=Decimal("100") * sum(qty for _, _, qty in lines),
+            consent_personal_data=True,
+        )
+        for product, store, qty in lines:
+            item = OrderItem.objects.create(
+                order=order,
+                product=product,
+                product_title=product.title,
+                quantity=qty,
+                price=Decimal("100"),
+                item_total=Decimal("100") * qty,
+                source_store=store,
+            )
+            key = f"reserve:checkout:{uuid.uuid4().hex}"
+            self.assertTrue(
+                stock_ops.reserve_at_store(product.pk, store.pk, qty, idempotency_key=key, reason=CHECKOUT_RESERVE_REASON)
+            )
+            if link:
+                link_checkout_reservation(order, item, key)
+        if any(store != self.a for _, store, _ in lines):
+            order.transfer_state = Order.TRANSFER_AWAITING_ARRIVAL
+            order.save(update_fields=["transfer_state"])
+        return order
+
+    def _three_store_order(self, **kw):
+        return self._order([(self.p1, self.a, 1), (self.p2, self.b, 2), (self.p3, self.c, 1)], **kw)
+
+    def _qr(self, product, store):
+        s = Stock.objects.get(product=product, store=store)
+        return (s.quantity, s.reserved_quantity)
+
+    def _all_stock(self):
+        return sorted(
+            (str(s.product_id), str(s.store_id), s.quantity, s.reserved_quantity) for s in Stock.objects.all()
+        )
+
+    def _post(self, order, event_id, status, result=None):
+        body = {"order_number": order.order_number, "status": status, "event_id": event_id}
+        if result:
+            body["result"] = result
+        return self.client.post(URL, body, format="json", **_auth())
+
+    def _deductions(self, order):
+        return StockMovement.objects.filter(operation=StockMovement.OP_DEDUCTION, order=order)
+
+
+class ReserveOwnershipTests(_Lifecycle):
+    def test_each_item_reserved_at_its_own_source_store(self):
+        order = self._three_store_order()
+        for item in order.items.all():
+            own = StockMovement.objects.filter(order_item=item, operation=StockMovement.OP_RESERVE, success=True)
+            self.assertEqual(list(own.values_list("store_id", "quantity")), [(item.source_store_id, item.quantity)])
+        self.assertEqual(self._qr(self.p1, self.a), (5, 1))
+        self.assertEqual(self._qr(self.p2, self.b), (5, 2))
+        self.assertEqual(self._qr(self.p3, self.c), (5, 1))
+        self.assertEqual(order_reserve_problems(order), [])
+
+    def test_processing_changes_nothing_but_status(self):
+        order = self._three_store_order(status=Order.STATUS_NEW)
+        stock, movements = self._all_stock(), StockMovement.objects.count()
+        r = self._post(order, "lc-proc", "processing")
+        self.assertEqual(r.status_code, 200, r.data)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PROCESSING)
+        self.assertEqual((order.payment_status, order.payment_type), (Order.PAYMENT_STATUS_UNPAID, Order.PAYMENT_CASH))
+        self.assertEqual(order.transfer_state, Order.TRANSFER_AWAITING_ARRIVAL)
+        self.assertEqual(self._all_stock(), stock)
+        self.assertEqual(StockMovement.objects.count(), movements)
+        self.assertFalse(Payment.objects.exists())
+
+    def test_ready_confirms_arrival_without_any_stock_change(self):
+        order = self._three_store_order()
+        sources = {item.pk: item.source_store_id for item in order.items.all()}
+        stock, movements = self._all_stock(), StockMovement.objects.count()
+        r = self._post(order, "lc-ready", "ready")
+        self.assertEqual(r.status_code, 200, r.data)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_READY)
+        self.assertEqual(order.transfer_state, Order.TRANSFER_ARRIVED)
+        self.assertIsNotNone(order.transfer_arrived_at)
+        self.assertEqual({item.pk: item.source_store_id for item in order.items.all()}, sources)
+        self.assertEqual(self._all_stock(), stock)
+        self.assertEqual(StockMovement.objects.count(), movements)
+
+    def test_ready_rejected_when_only_another_order_holds_the_reserve(self):
+        other = self._order([(self.p2, self.b, 1)])
+        order = self._order([(self.p2, self.b, 1)], link=False)
+        # Резерв текущего заказа «потерян»; на складе B удерживается ровно резерв другого заказа.
+        own_key = StockMovement.objects.get(order__isnull=True, reason=CHECKOUT_RESERVE_REASON).idempotency_key
+        stock_ops.release_at_store(self.p2.pk, self.b.pk, 1, idempotency_key=f"release:lost:{own_key}")
+        StockMovement.objects.filter(idempotency_key=own_key).update(created_at=timezone.now() - timedelta(days=1))
+        self.assertEqual(self._qr(self.p2, self.b), (5, 1))
+
+        r = self._post(order, "lc-ready-foreign", "ready")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.data["error"], "reserve_not_verified")
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PROCESSING)
+        self.assertEqual(order.transfer_state, Order.TRANSFER_AWAITING_ARRIVAL)
+        self.assertFalse(OneCInboundEvent.objects.filter(event_id="lc-ready-foreign").exists())
+        self.assertEqual(order_reserve_problems(other), [])
+        self.assertEqual(self._post(other, "lc-ready-other", "ready").status_code, 200)
+
+    def test_ready_rejected_when_one_item_reserve_is_missing(self):
+        order = self._three_store_order()
+        item = order.items.get(product=self.p3)
+        stock_ops.release_at_store(
+            self.p3.pk,
+            self.c.pk,
+            1,
+            idempotency_key=f"release:order:{order.pk}:item:{item.pk}",
+            order_id=order.pk,
+            order_item_id=item.pk,
+        )
+        with self.assertLogs("integrations.onec.inbound", level="WARNING") as logs:
+            r = self._post(order, "lc-ready-missing", "ready")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.data["error"], "reserve_not_verified")
+        self.assertIn(str(item.pk), "".join(logs.output))
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PROCESSING)
+        self.assertIsNone(order.transfer_arrived_at)
+
+    def test_ready_rejected_when_stock_row_lost_the_reserve(self):
+        order = self._order([(self.p2, self.b, 2)])
+        Stock.objects.filter(product=self.p2, store=self.b).update(reserved_quantity=1)
+        r = self._post(order, "lc-ready-row", "ready")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.data["error"], "reserve_not_verified")
+
+    def test_legacy_unlinked_checkout_reserve_is_linked_to_its_item(self):
+        order = self._order([(self.p2, self.b, 1)], link=False)
+        r = self._post(order, "lc-ready-legacy", "ready")
+        self.assertEqual(r.status_code, 200, r.data)
+        item = order.items.get()
+        self.assertEqual(
+            StockMovement.objects.filter(order_item=item, operation=StockMovement.OP_RESERVE).count(), 1
+        )
+
+    def test_legacy_reserve_outside_checkout_window_is_not_taken(self):
+        order = self._order([(self.p2, self.b, 1)], link=False)
+        StockMovement.objects.filter(reason=CHECKOUT_RESERVE_REASON).update(
+            created_at=timezone.now() - timedelta(hours=1)
+        )
+        r = self._post(order, "lc-ready-legacy-old", "ready")
+        self.assertEqual(r.status_code, 409)
+        self.assertFalse(StockMovement.objects.filter(order_item__isnull=False).exists())
+
+
+@override_settings(
+    CELERY_TASK_ALWAYS_EAGER=True,
+    CACHES={
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+        "sessions": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    },
+)
+class CheckoutLinksReserveTests(TestCase):
+    def test_checkout_links_every_line_reserve_to_order_item(self):
+        vatutina, _ = Store.objects.update_or_create(
+            slug="vatutina-33",
+            defaults={"name": "Ватутина", "city": "Новосибирск", "address": "Ватутина, 33", "is_active": True},
+        )
+        tech, _ = Store.objects.update_or_create(
+            slug=INTERNAL_WAREHOUSE_SLUG,
+            defaults={"name": "Склад", "city": "Новосибирск", "address": "склад", "is_active": True},
+        )
+        cat = Category.objects.create(title="Checkout", slug="lc-checkout-cat")
+        product = Product.objects.create(
+            title="Phone", slug="lc-checkout-phone", price=Decimal("1000.00"), category=cat, is_active=True
+        )
+        _stock(product, vatutina, 1)
+        _stock(product, tech, 5)
+        resp = APIClient().post("/api/v1/orders/", _order_payload(vatutina, product, qty=3, total="3000.00"), format="json")
+        self.assertEqual(resp.status_code, 201, resp.content)
+        order = Order.objects.get(pk=resp.json()["id"])
+        by_store = {}
+        for item in order.items.all():
+            own = StockMovement.objects.get(order_item=item, operation=StockMovement.OP_RESERVE)
+            self.assertEqual((own.order_id, own.store_id, own.quantity), (order.pk, item.source_store_id, item.quantity))
+            by_store[item.source_store_id] = item.quantity
+        self.assertEqual(by_store, {vatutina.pk: 1, tech.pk: 2})
+        self.assertEqual(order_reserve_problems(order), [])
+
+
+class CompletionTests(_Lifecycle):
+    def test_completed_deducts_each_item_at_its_source_store(self):
+        order = self._three_store_order()
+        self.assertEqual(self._post(order, "lc-ready", "ready").status_code, 200)
+        refund, money = _no_refund()
+        with refund as yk_refund, money as money_refund:
+            r = self._post(order, "lc-done", "closed", "completed")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["payment_status"], Order.PAYMENT_STATUS_PAID)
+
+        self.assertEqual(self._qr(self.p1, self.a), (4, 0))
+        self.assertEqual(self._qr(self.p2, self.b), (3, 0))
+        self.assertEqual(self._qr(self.p3, self.c), (4, 0))
+        # Точка выдачи не подменяет склад-источник: остатки товаров 2 и 3 в A не тронуты.
+        self.assertEqual(self._qr(self.p2, self.a), (5, 0))
+        self.assertEqual(self._qr(self.p3, self.a), (5, 0))
+        deductions = {
+            (m.order_item.product_id, m.store_id, m.quantity) for m in self._deductions(order).select_related("order_item")
+        }
+        self.assertEqual(deductions, {(self.p1.pk, self.a.pk, 1), (self.p2.pk, self.b.pk, 2), (self.p3.pk, self.c.pk, 1)})
+        for item in order.items.all():
+            self.assertIn(item.source_store_id, (self.a.pk, self.b.pk, self.c.pk))
+
+        order.refresh_from_db()
+        self.assertEqual((order.payment_status, order.payment_type), (Order.PAYMENT_STATUS_PAID, Order.PAYMENT_CASH))
+        self.assertFalse(Payment.objects.exists())
+        yk_refund.assert_not_called()
+        money_refund.assert_not_called()
+
+    def test_repeated_completed_events_do_not_deduct_twice(self):
+        order = self._three_store_order(status=Order.STATUS_READY)
+        self.assertEqual(self._post(order, "lc-done", "closed", "completed").status_code, 200)
+        stock, movements = self._all_stock(), StockMovement.objects.count()
+
+        dup = self._post(order, "lc-done", "closed", "completed")
+        self.assertIs(dup.data["duplicate"], True)
+        again = self._post(order, "lc-done-2", "closed", "completed")
+        self.assertEqual(again.status_code, 200, again.data)
+        self.assertIs(again.data["duplicate"], False)
+        transition_order_status(Order.objects.get(pk=order.pk), "completed", reason="repeat")
+
+        self.assertEqual(self._all_stock(), stock)
+        self.assertEqual(StockMovement.objects.count(), movements)
+        self.assertEqual(self._deductions(order).count(), 3)
+
+    def test_same_event_id_with_other_content_is_409_without_changes(self):
+        order = self._three_store_order(status=Order.STATUS_READY)
+        self.assertEqual(self._post(order, "lc-evt", "closed", "completed").status_code, 200)
+        stock = self._all_stock()
+        r = self._post(order, "lc-evt", "closed", "cancelled")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.data["error"], "event_id_conflict")
+        self.assertEqual(self._all_stock(), stock)
+
+    def test_deduction_never_makes_quantity_negative(self):
+        order = self._order([(self.p2, self.b, 2)], status=Order.STATUS_READY)
+        # Снимок 1С уже успел уменьшить остаток раньше события выдачи.
+        Stock.objects.filter(product=self.p2, store=self.b).update(quantity=1)
+        self.assertEqual(self._post(order, "lc-done-short", "closed", "completed").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (0, 0))
+        movement = self._deductions(order).get()
+        self.assertEqual((movement.quantity, movement.stock_quantity_before, movement.stock_quantity_after), (2, 1, 0))
+        self.assertEqual(movement.error_message, "quantity_short")
+
+    def test_completed_online_with_gateway_payment_keeps_history(self):
+        order = self._three_store_order(
+            status=Order.STATUS_READY, payment_type=Order.PAYMENT_ONLINE, payment_status=Order.PAYMENT_STATUS_PAID
+        )
+        payment = Payment.objects.create(
+            order=order,
+            provider=Payment.PROVIDER_YOOKASSA,
+            status=Payment.STATUS_PAID,
+            amount=order.total_amount,
+            amount_kopecks=int(order.total_amount * 100),
+            merchant_order_number="lc-yk-1",
+            yookassa_payment_id="lc-yk-1",
+        )
+        updated_at = payment.updated_at
+        self.assertEqual(self._post(order, "lc-done-online", "closed", "completed").status_code, 200)
+        order.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual((order.payment_status, order.payment_type), (Order.PAYMENT_STATUS_PAID, Order.PAYMENT_ONLINE))
+        self.assertEqual((payment.status, payment.updated_at), (Payment.STATUS_PAID, updated_at))
+        self.assertEqual(Payment.objects.filter(order=order).count(), 1)
+
+    def test_completed_online_without_gateway_payment_is_logged_not_faked(self):
+        order = self._order([(self.p1, self.a, 1)], status=Order.STATUS_READY, payment_type=Order.PAYMENT_ONLINE)
+        with self.assertLogs("integrations.onec.inbound", level="WARNING") as logs:
+            r = self._post(order, "lc-done-online-unpaid", "closed", "completed")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertIn("online payment not confirmed", "".join(logs.output))
+        order.refresh_from_db()
+        self.assertEqual((order.payment_status, order.payment_type), (Order.PAYMENT_STATUS_PAID, Order.PAYMENT_ONLINE))
+        self.assertFalse(Payment.objects.exists())
+
+    def test_card_on_pickup_completed_becomes_paid(self):
+        order = self._order([(self.p1, self.a, 1)], status=Order.STATUS_READY, payment_type=Order.PAYMENT_CARD_ON_DELIVERY)
+        self.assertEqual(self._post(order, "lc-done-card", "closed", "completed").status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(
+            (order.payment_status, order.payment_type), (Order.PAYMENT_STATUS_PAID, Order.PAYMENT_CARD_ON_DELIVERY)
+        )
+        self.assertFalse(Payment.objects.exists())
+
+    def test_refunded_payment_status_is_not_overwritten(self):
+        order = self._order(
+            [(self.p1, self.a, 1)], status=Order.STATUS_READY, payment_status=Order.PAYMENT_STATUS_REFUNDED
+        )
+        self.assertEqual(self._post(order, "lc-done-refunded", "closed", "completed").status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, Order.PAYMENT_STATUS_REFUNDED)
+
+    def test_admin_completion_also_deducts_at_source(self):
+        order = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        transition_order_status(order, "completed", reason="admin_update")
+        self.assertEqual(self._qr(self.p2, self.b), (4, 0))
+        self.assertEqual(self._qr(self.p2, self.a), (5, 0))
+
+
+class CancelTests(_Lifecycle):
+    def test_cancelled_releases_each_source_without_deduction_and_refund(self):
+        order = self._three_store_order(payment_type=Order.PAYMENT_ONLINE, payment_status=Order.PAYMENT_STATUS_PAID)
+        Payment.objects.create(
+            order=order,
+            provider=Payment.PROVIDER_YOOKASSA,
+            status=Payment.STATUS_PAID,
+            amount=order.total_amount,
+            amount_kopecks=int(order.total_amount * 100),
+            merchant_order_number="lc-yk-c",
+            yookassa_payment_id="lc-yk-c",
+        )
+        refund, money = _no_refund()
+        with refund as yk_refund, money as money_refund, mock.patch("apps.orders.tasks.enqueue_order_cancel"):
+            r = self._post(order, "lc-cancel", "closed", "cancelled")
+            self.assertEqual(r.status_code, 200, r.data)
+            movements = StockMovement.objects.count()
+            self.assertEqual(self._post(order, "lc-cancel-2", "closed", "cancelled").status_code, 200)
+        for product, store in ((self.p1, self.a), (self.p2, self.b), (self.p3, self.c)):
+            self.assertEqual(self._qr(product, store), (5, 0))
+        self.assertFalse(self._deductions(order).exists())
+        self.assertEqual(StockMovement.objects.count(), movements)
+        order.refresh_from_db()
+        self.assertTrue(order.is_cancelled())
+        self.assertEqual((order.payment_status, order.payment_type), (Order.PAYMENT_STATUS_PAID, Order.PAYMENT_ONLINE))
+        self.assertEqual(Payment.objects.get(order=order).status, Payment.STATUS_PAID)
+        yk_refund.assert_not_called()
+        money_refund.assert_not_called()
+        self.assertFalse(PaymentRefund.objects.exists())
+        self.assertFalse(MoneyRefund.objects.exists())
+
+    def test_cancel_after_arrival_releases_source_not_pickup(self):
+        order = self._order([(self.p2, self.b, 1)])
+        self.assertEqual(self._post(order, "lc-ready", "ready").status_code, 200)
+        self.assertEqual(self._post(order, "lc-cancel-ready", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+        self.assertEqual(self._qr(self.p2, self.a), (5, 0))
+        self.assertEqual(order.items.get().source_store_id, self.b.pk)
+
+
+class OtherOrderReserveTests(_Lifecycle):
+    def setUp(self):
+        super().setUp()
+        Stock.objects.filter(product=self.p2, store=self.b).update(quantity=7)
+
+    def test_completion_deducts_own_unit_and_keeps_other_order_reserve(self):
+        order = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        other = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        self.assertEqual(self._qr(self.p2, self.b), (7, 2))
+        self.assertEqual(self._post(order, "lc-own-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (6, 1))
+        self.assertEqual(self._post(other, "lc-other-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+
+    def test_cancel_releases_own_unit_and_keeps_other_order_reserve(self):
+        order = self._order([(self.p2, self.b, 1)])
+        other = self._order([(self.p2, self.b, 1)])
+        with mock.patch("apps.orders.tasks.enqueue_order_cancel"):
+            self.assertEqual(self._post(order, "lc-own-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (7, 1))
+        self.assertEqual(order_reserve_problems(other), [])
+
+
+@override_settings(LATE_ONLINE_PAYMENT_POLICY="revive")
+class LatePaymentReviveTests(_Lifecycle):
+    """Отмена → поздняя оплата → повторный резерв: каждый цикл снимается своим ключом, без утечек."""
+
+    def _online_order(self):
+        return self._order([(self.p2, self.b, 1)], payment_type=Order.PAYMENT_ONLINE, status=Order.STATUS_NEW)
+
+    def _cancel_unpaid(self, order):
+        cancel_order_and_release_stock(
+            Order.objects.get(pk=order.pk), reason="online_payment_timeout", skip_onec_cancel=True
+        )
+
+    def _late_pay(self, order):
+        self.n += 1
+        payment = Payment.objects.create(
+            order=order,
+            provider=Payment.PROVIDER_YOOKASSA,
+            status=Payment.STATUS_NEEDS_REVIEW,
+            amount=order.total_amount,
+            amount_kopecks=int(order.total_amount * 100),
+            merchant_order_number=f"lc-late-{self.n}",
+            yookassa_payment_id=f"lc-late-{self.n}",
+        )
+        with mock.patch("apps.orders.tasks.enqueue_order_sync"):
+            updated = apply_late_payment_policy(payment.pk)
+        self.assertEqual(updated.status, Payment.STATUS_PAID)
+
+    def _release_keys(self, order):
+        return sorted(
+            StockMovement.objects.filter(operation=StockMovement.OP_RELEASE, order=order).values_list(
+                "idempotency_key", flat=True
+            )
+        )
+
+    def test_revived_reserve_is_released_by_second_cancel(self):
+        order = self._online_order()
+        self._cancel_unpaid(order)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+        self._late_pay(order)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 1))
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.payment_status), (Order.STATUS_PROCESSING, Order.PAYMENT_STATUS_PAID))
+        self.assertEqual(order_reserve_problems(order), [])
+
+        self.assertEqual(self._post(order, "lc-revive-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._post(order, "lc-revive-cancel-2", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+        item = order.items.get()
+        base = f"release:order:{order.pk}:item:{item.pk}"
+        self.assertEqual(self._release_keys(order), [base, f"{base}:revive"])
+
+    def test_revived_order_completion_releases_and_deducts_once(self):
+        order = self._online_order()
+        self._cancel_unpaid(order)
+        self._late_pay(order)
+        self.assertEqual(self._post(order, "lc-revive-ready", "ready").status_code, 200)
+        self.assertEqual(self._post(order, "lc-revive-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._post(order, "lc-revive-done-2", "closed", "completed").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (4, 0))
+        self.assertEqual(self._deductions(order).count(), 1)
+
+    def test_second_revive_cycle_has_its_own_keys(self):
+        order = self._online_order()
+        self._cancel_unpaid(order)
+        self._late_pay(order)
+        self._cancel_unpaid_paid(order)
+        # Первая оплата возвращена вручную в кабинете ЮKassa; затем снова поздняя оплата.
+        Payment.objects.filter(order=order, status=Payment.STATUS_PAID).update(status=Payment.STATUS_REFUNDED)
+        self._late_pay(order)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 1))
+        self._cancel_unpaid_paid(order)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+        item = order.items.get()
+        base = f"release:order:{order.pk}:item:{item.pk}"
+        self.assertEqual(self._release_keys(order), [base, f"{base}:revive", f"{base}:revive2"])
+        reserves = StockMovement.objects.filter(order_item=item, operation=StockMovement.OP_RESERVE, success=True)
+        self.assertEqual(reserves.count(), 3)
+
+    def _cancel_unpaid_paid(self, order):
+        cancel_order_and_release_stock(
+            Order.objects.get(pk=order.pk), reason="onec", allow_paid=True, skip_onec_cancel=True
+        )
+
+
+class SnapshotReconciliationTests(_Lifecycle):
+    """Абсолютный остаток 1С и локальное списание Ringoo: без двойного вычитания и «воскрешения» товара."""
+
+    def _complete(self, order):
+        transition_order_status(order, "completed", reason="onec_inbound")
+        return self._deductions(order).get()
+
+    def _batch(self, qty, as_of, run="run"):
+        stock_ops.apply_onec_stock_upserts_batch(
+            [stock_ops.OnecStockUpsertItem(self.p2.pk, self.b.pk, "", "", qty)],
+            run_id=f"{run}-{uuid.uuid4().hex}",
+            snapshot_as_of=as_of,
+        )
+
+    def test_snapshot_taken_before_sale_keeps_local_deduction(self):
+        order = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        deduction = self._complete(order)
+        self.assertEqual(self._qr(self.p2, self.b), (4, 0))
+        # 1С отдала остаток до продажи (5): товар не должен снова стать доступным.
+        self._batch(5, deduction.created_at - timedelta(minutes=1))
+        self.assertEqual(self._qr(self.p2, self.b), (4, 0))
+
+    def test_snapshot_taken_after_sale_is_not_deducted_twice(self):
+        order = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        deduction = self._complete(order)
+        self._batch(4, deduction.created_at + timedelta(minutes=1))
+        self.assertEqual(self._qr(self.p2, self.b), (4, 0))
+
+    def test_single_upsert_uses_same_rule(self):
+        order = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        deduction = self._complete(order)
+        for qty, shift, expected in ((5, -1, 4), (4, 1, 4)):
+            stock_ops.apply_onec_stock_upsert(
+                product_id=self.p2.pk,
+                store_id=self.b.pk,
+                series_id="",
+                series_name="",
+                quantity=qty,
+                snapshot_as_of=deduction.created_at + timedelta(minutes=shift),
+            )
+            self.assertEqual(self._qr(self.p2, self.b), (expected, 0))
+
+    def test_snapshot_keeps_open_order_reserve(self):
+        order = self._order([(self.p2, self.b, 2)])
+        self._batch(7, timezone.now())
+        self.assertEqual(self._qr(self.p2, self.b), (7, 2))
+        self.assertEqual(order_reserve_problems(order), [])
+        self.assertEqual(self._post(order, "lc-ready-after-sync", "ready").status_code, 200)
+
+    def test_plan_as_of_is_dry_run_start(self):
+        started = timezone.now() - timedelta(minutes=10)
+        log = OneCCatalogSyncLog.objects.create(
+            run_id="lc-run",
+            sync_type=OneCCatalogSyncLog.TYPE_CATALOG,
+            source=OneCCatalogSyncLog.SOURCE_API,
+            status=OneCCatalogSyncLog.STATUS_RUNNING,
+            dry_run=True,
+            started_at=started,
+        )
+        plan = OneCCatalogImportPlan.objects.create(
+            checksum="0" * 64,
+            schema_version=1,
+            canonical_payload={},
+            snapshot_policy="full_snapshot",
+            expires_at=timezone.now() + timedelta(hours=1),
+            dry_run_sync_log=log,
+        )
+        self.assertEqual(_plan_snapshot_as_of(plan.pk), started)
+        plan.dry_run_sync_log = None
+        plan.save(update_fields=["dry_run_sync_log"])
+        self.assertEqual(_plan_snapshot_as_of(plan.pk), plan.created_at)
+        self.assertIsNone(_plan_snapshot_as_of(uuid.uuid4()))
+
+
+class NoBonusTests(_Lifecycle):
+    def test_no_bonus_on_any_onec_transition(self):
+        self.assertFalse(settings.BONUS_ENABLED)
+        user = get_user_model().objects.create_user(phone="79005557777", password="pass12345")
+        order = self._three_store_order(status=Order.STATUS_NEW, user=user)
+        for event_id, status, result in (
+            ("lc-b-proc", "processing", None),
+            ("lc-b-ready", "ready", None),
+            ("lc-b-done", "closed", "completed"),
+        ):
+            self.assertEqual(self._post(order, event_id, status, result).status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.bonus_earned, 0)
+        self.assertFalse(BonusTransaction.objects.exists())

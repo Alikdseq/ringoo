@@ -67,8 +67,8 @@ def transition_order_status(
     """
     Идемпотентно при том же целевом состоянии.
     closed+cancelled → cancel_order_and_release_stock (release резерва).
-    closed+completed → сохранить статус и release резерва без локального
-    списания quantity (физический остаток обновляет 1С / reconciliation).
+    closed+completed → release резерва и списание quantity на складе-источнике
+    каждой позиции (снимок 1С это списание учитывает, см. stock_ops.deducted_since).
     skip_onec_cancel=True — отмена пришла из 1С (не слать cancel обратно).
     """
     new_status, closure_result = _normalize_target(new_status, closure_result)
@@ -199,14 +199,15 @@ def transition_order_status(
         f" ({reason})" if reason else "",
     )
 
-    # ONEC-003: выдача заказа — освобождаем резерв, quantity не трогаем.
+    # Выдача заказа: резерв закрывается и проданное списывается там, где было зарезервировано.
     if new_status == Order.STATUS_CLOSED and closure_result == Order.CLOSURE_COMPLETED:
         from integrations.onec.operations import on_order_fulfilled
-        from integrations.onec.orders import release_order_item_reservations
+        from integrations.onec.orders import deduct_order_items_at_source, release_order_item_reservations
 
         # Выдача во время ожидающей отмены: отмена в 1С не отправляется, запрос снимается.
         on_order_fulfilled(locked)
         release_order_item_reservations(locked, reason=reason or "order_completed_release")
+        deduct_order_items_at_source(locked, reason=reason or "order_completed_deduction")
         try:
             from apps.products.catalog_analytics import record_purchase_events
 

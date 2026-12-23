@@ -15,7 +15,8 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.orders.models import OneCInboundEvent, Order
-from apps.orders.services.transitions import OrderTransitionError, transition_order_status
+from apps.orders.services import OrderCancelError, confirm_order_transfer_arrival
+from apps.orders.services.transitions import OrderTransitionError, normalize_status, transition_order_status
 
 logger = logging.getLogger(__name__)
 
@@ -93,11 +94,87 @@ def _event_type(data: dict[str, Any]) -> str:
     return OneCInboundEvent.EVENT_STATUS
 
 
+def _str_field(data: dict[str, Any], key: str) -> str:
+    """Строковое поле JSON; иное (число, объект) — 400, а не 500 с бесконечными повторами 1С."""
+    raw = data.get(key)
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise OneCInboundError(
+            f"Поле {key} должно быть строкой",
+            code="invalid_field_type",
+            http_status=400,
+        )
+    return raw.strip()
+
+
+def _payment_status_received(data: dict[str, Any]) -> str:
+    pay = data.get("payment")
+    if not isinstance(pay, dict):
+        return ""
+    return str(pay.get("status") or "").strip()[:32]
+
+
+def _is_same_event(existing: OneCInboundEvent, data: dict[str, Any]) -> bool:
+    return (
+        (existing.order_number or "").strip() == _str_field(data, "order_number")
+        and (existing.status_received or "").strip() == _str_field(data, "status")[:32]
+        and (existing.result_received or "").strip() == _str_field(data, "result")[:32]
+        and (existing.payment_status_received or "").strip() == _payment_status_received(data)
+    )
+
+
+def _verify_order_reserved(order: Order) -> None:
+    """ready: каждая позиция держит собственный резерв на своём складе-источнике."""
+    from integrations.onec.orders import order_reserve_problems
+
+    if not order.items.exists():
+        raise OneCInboundError("В заказе нет позиций", code="reserve_not_verified", http_status=409)
+    problems = order_reserve_problems(order)
+    if problems:
+        logger.warning(
+            "onec_inbound ready rejected order=%s reason=reserve_not_verified details=%s",
+            order.order_number,
+            "; ".join(problems)[:1000],
+        )
+        raise OneCInboundError(
+            "Резерв заказа не подтверждён: " + "; ".join(problems)[:400],
+            code="reserve_not_verified",
+            http_status=409,
+        )
+
+
+def _mark_paid_on_completion(order: Order) -> None:
+    """
+    closed+completed из 1С означает, что заказ выдан и оплачен: payment_status=paid.
+    Способ оплаты и платежи (Payment) не трогаются, записи оплаты не создаются.
+    """
+    if order.payment_status == Order.PAYMENT_STATUS_PAID:
+        return
+    if order.payment_status == Order.PAYMENT_STATUS_REFUNDED:
+        logger.warning(
+            "onec_inbound completed order=%s payment_status=refunded kept",
+            order.order_number,
+        )
+        return
+    if order.payment_type == Order.PAYMENT_ONLINE:
+        from apps.orders.services import order_has_successful_payment
+
+        if not order_has_successful_payment(order):
+            logger.warning(
+                "onec_inbound completed order=%s online payment not confirmed by gateway; "
+                "payment_status=paid by 1С, Payment not created",
+                order.order_number,
+            )
+    order.payment_status = Order.PAYMENT_STATUS_PAID
+    order.save(update_fields=["payment_status", "updated_at"])
+
+
 def _apply_fulfillment(order: Order, data: dict[str, Any]) -> Order:
-    status = (data.get("status") or "").strip()
+    status = _str_field(data, "status")
     if not status:
         return order
-    result = (data.get("result") or "").strip() or None
+    result = _str_field(data, "result") or None
     if status not in (
         Order.STATUS_NEW,
         Order.STATUS_PROCESSING,
@@ -115,17 +192,29 @@ def _apply_fulfillment(order: Order, data: dict[str, Any]) -> Order:
             code="invalid_status",
             http_status=409,
         )
+    if status == Order.STATUS_READY and normalize_status(order.status) == Order.STATUS_PROCESSING:
+        _verify_order_reserved(order)
+        if order.transfer_state == Order.TRANSFER_AWAITING_ARRIVAL:
+            # 1С шлёт ready после проверки наличия в магазине выдачи — это подтверждение прибытия.
+            # Учётный склад позиций не меняется: резерв и списание остаются на source_store.
+            order = confirm_order_transfer_arrival(order)
+    if status == Order.STATUS_CLOSED and result == Order.CLOSURE_COMPLETED and not order.is_cancelled():
+        _mark_paid_on_completion(order)
     try:
         updated = transition_order_status(
             order,
             status,
             closure_result=result,
             reason="onec_inbound",
+            # Отмена из 1С обязательна и для оплаченного заказа; возврат денег — вне Ringoo.
+            allow_paid_cancel=True,
             skip_onec_cancel=True,
         )
     except OrderTransitionError as exc:
         http = 409 if exc.code in ("invalid_transition", "order_closed") else 400
         raise OneCInboundError(exc.message, code=exc.code, http_status=http) from exc
+    except OrderCancelError as exc:
+        raise OneCInboundError(exc.message, code=exc.code, http_status=409) from exc
     if updated.is_cancelled():
         from integrations.onec.operations import on_onec_reported_cancelled
 
@@ -235,7 +324,7 @@ def process_inbound_order_event(data: dict[str, Any]) -> dict[str, Any]:
     Обработать JSON от 1С. Возвращает тело успешного ответа.
     Бросает OneCInboundError при отказе (после записи error-события, если есть event_id).
     """
-    event_id = (data.get("event_id") or "").strip()
+    event_id = _str_field(data, "event_id")
     if not event_id:
         raise OneCInboundError(
             "event_id обязателен",
@@ -248,12 +337,20 @@ def process_inbound_order_event(data: dict[str, Any]) -> dict[str, Any]:
             code="event_id_invalid",
             http_status=400,
         )
+    for key in ("order_number", "status", "result"):
+        _str_field(data, key)
 
     existing = OneCInboundEvent.objects.select_for_update().filter(event_id=event_id).first()
     if existing and existing.processing_result in (
         OneCInboundEvent.RESULT_SUCCESS,
         OneCInboundEvent.RESULT_DUPLICATE,
     ):
+        if not _is_same_event(existing, data):
+            raise OneCInboundError(
+                "event_id уже использован для другого события (order_number/status/result не совпадают)",
+                code="event_id_conflict",
+                http_status=409,
+            )
         order_number = existing.order_number
         order = existing.order
         return {
@@ -266,7 +363,7 @@ def process_inbound_order_event(data: dict[str, Any]) -> dict[str, Any]:
             "message": "Event already processed",
         }
 
-    order_number = (data.get("order_number") or "").strip()
+    order_number = _str_field(data, "order_number")
     if not order_number:
         raise OneCInboundError(
             "order_number обязателен",
@@ -274,7 +371,7 @@ def process_inbound_order_event(data: dict[str, Any]) -> dict[str, Any]:
             http_status=400,
         )
 
-    has_status = bool((data.get("status") or "").strip())
+    has_status = bool(_str_field(data, "status"))
     has_payment = isinstance(data.get("payment"), dict)
     if not has_status and not has_payment:
         raise OneCInboundError(

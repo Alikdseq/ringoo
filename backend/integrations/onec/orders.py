@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -482,12 +483,14 @@ def _reserve_planned(
     code = (getattr(product, "onec_code", None) or "").strip()
     lines: list[dict[str, Any]] = []
     for sid in serials:
+        key = _checkout_reserve_key()
         if not stock_ops.reserve_at_store(
             product.pk,
             store_id,
             1,
             series_id=sid,
-            reason="checkout_reserve",
+            idempotency_key=key,
+            reason=CHECKOUT_RESERVE_REASON,
             source=source,
         ):
             raise InsufficientStockAtStore()
@@ -499,14 +502,17 @@ def _reserve_planned(
                 "onec_product_code": code,
                 "onec_series_id": sid,
                 "source_store_id": store_id,
+                "reserve_key": key,
             }
         )
     if blank_qty > 0:
+        key = _checkout_reserve_key()
         if not stock_ops.reserve_at_store(
             product.pk,
             store_id,
             blank_qty,
-            reason="checkout_reserve",
+            idempotency_key=key,
+            reason=CHECKOUT_RESERVE_REASON,
             source=source,
         ):
             raise InsufficientStockAtStore()
@@ -518,9 +524,30 @@ def _reserve_planned(
                 "onec_product_code": code,
                 "onec_series_id": "",
                 "source_store_id": store_id,
+                "reserve_key": key,
             }
         )
     return lines
+
+
+CHECKOUT_RESERVE_REASON = "checkout_reserve"
+
+
+def _checkout_reserve_key() -> str:
+    return f"reserve:checkout:{uuid.uuid4().hex}"
+
+
+def link_checkout_reservation(order, item, reserve_key: str) -> None:
+    """Привязать резерв оформления (StockMovement) к заказу и позиции, для которой он сделан."""
+    from apps.stores.models import StockMovement
+
+    if not reserve_key:
+        return
+    StockMovement.objects.filter(
+        idempotency_key=reserve_key,
+        operation=StockMovement.OP_RESERVE,
+        order_item__isnull=True,
+    ).update(order=order, order_item=item)
 
 
 def plan_and_reserve_at_store(
@@ -679,26 +706,70 @@ def can_fulfill_pickup_quantity(
     return available >= need
 
 
+def _item_source_store_id(order, item):
+    return getattr(item, "source_store_id", None) or order.store_id
+
+
+def _items_in_lock_order(order) -> list:
+    """Позиции в едином порядке блокировки строк Stock — без взаимных дедлоков заказов."""
+    return sorted(
+        (item for item in order.items.all() if item.product_id),
+        key=lambda it: (
+            str(it.product_id),
+            str(_item_source_store_id(order, it) or ""),
+            (it.onec_series_id or "").strip(),
+            str(it.pk),
+        ),
+    )
+
+
+def _revive_attempts(order, item) -> list:
+    """Попытки повторного резерва позиции (поздняя оплата), по порядку."""
+    from apps.stores.models import StockMovement
+
+    return list(
+        StockMovement.objects.filter(
+            operation=StockMovement.OP_RESERVE,
+            idempotency_key__startswith=f"reserve:order:{order.pk}:item:{item.pk}:revive",
+        ).order_by("created_at", "pk")
+    )
+
+
+def _revive_suffix(cycle: int) -> str:
+    return ":revive" if cycle == 1 else f":revive{cycle}"
+
+
 def release_order_item_reservations(order, *, reason: str = "order_release") -> None:
     """
-    Снимает резерв по позициям с source_store (fallback: магазин заказа).
-    Идемпотентно: ключ release:order:{order}:item:{item} — один раз за жизнь позиции.
-    Не списывает quantity (источник физического остатка — 1С / reconciliation).
+    Снимает резерв позиций на складе-источнике (source_store, fallback: магазин заказа).
+
+    Ключ снятия привязан к циклу резерва: резерв оформления снимается по
+    release:order:{order}:item:{item}, повторный резерв поздней оплаты N — по тому же
+    ключу с суффиксом :revive / :reviveN. Любая запись с ключом (даже неуспешная)
+    делает повтор no-op: повторное снятие забрало бы резерв другого заказа.
+    Не списывает quantity — это делает deduct_order_items_at_source при выдаче.
     """
     from apps.stores import stock_ops
+    from apps.stores.models import StockMovement
 
-    for item in order.items.all():
-        if not item.product_id:
-            continue
-        store_id = getattr(item, "source_store_id", None) or order.store_id
+    for item in _items_in_lock_order(order):
+        store_id = _item_source_store_id(order, item)
         if not store_id:
+            continue
+        key = f"release:order:{order.pk}:item:{item.pk}"
+        attempts = _revive_attempts(order, item)
+        if attempts:
+            if not attempts[-1].success:
+                continue
+            key += _revive_suffix(len(attempts))
+        if StockMovement.objects.filter(idempotency_key=key).exists():
             continue
         stock_ops.release_at_store(
             item.product_id,
             store_id,
             int(item.quantity),
             series_id=(item.onec_series_id or "").strip(),
-            idempotency_key=f"release:order:{order.pk}:item:{item.pk}",
+            idempotency_key=key,
             order_id=order.pk,
             order_item_id=item.pk,
             reason=(reason or "order_release")[:255],
@@ -707,21 +778,23 @@ def release_order_item_reservations(order, *, reason: str = "order_release") -> 
 
 
 def reserve_order_item_reservations(order) -> bool:
-    """Повторный резерв по уже сохранённым позициям (late payment revive). INT-009."""
+    """
+    Повторный резерв по уже сохранённым позициям (late payment revive). INT-009.
+    Каждый цикл — свой ключ, чтобы следующее снятие нашло именно этот резерв.
+    """
     from apps.stores import stock_ops
 
-    for item in order.items.all():
-        if not item.product_id:
-            continue
-        store_id = getattr(item, "source_store_id", None) or order.store_id
+    for item in _items_in_lock_order(order):
+        store_id = _item_source_store_id(order, item)
         if not store_id:
             return False
+        cycle = len(_revive_attempts(order, item)) + 1
         ok = stock_ops.reserve_at_store(
             item.product_id,
             store_id,
             int(item.quantity),
             series_id=(item.onec_series_id or "").strip(),
-            idempotency_key=f"reserve:order:{order.pk}:item:{item.pk}:revive",
+            idempotency_key=f"reserve:order:{order.pk}:item:{item.pk}{_revive_suffix(cycle)}",
             order_id=order.pk,
             order_item_id=item.pk,
             reason="late_payment_revive",
@@ -730,6 +803,119 @@ def reserve_order_item_reservations(order) -> bool:
         if not ok:
             return False
     return True
+
+
+def deduct_order_items_at_source(order, *, reason: str = "order_completed_deduction") -> None:
+    """
+    Выдача заказа: списать quantity каждой позиции на её складе-источнике.
+
+    Склад выдачи не подставляется: 1С списывает товар там, где он был зарезервирован,
+    перемещений в учёте нет. Ключ deduct:order:{order}:item:{item} — одно списание
+    за жизнь позиции при любом числе повторов события.
+    """
+    from apps.stores import stock_ops
+
+    for item in _items_in_lock_order(order):
+        store_id = _item_source_store_id(order, item)
+        if not store_id:
+            logger.error("deduct result=no_source_store order=%s item=%s", order.pk, item.pk)
+            continue
+        ok = stock_ops.deduct_at_store(
+            item.product_id,
+            store_id,
+            int(item.quantity),
+            series_id=(item.onec_series_id or "").strip(),
+            idempotency_key=f"deduct:order:{order.pk}:item:{item.pk}",
+            order_id=order.pk,
+            order_item_id=item.pk,
+            reason=(reason or "order_completed_deduction")[:255],
+            source="deduct_order_items_at_source",
+        )
+        if not ok:
+            logger.warning(
+                "deduct result=short order=%s item=%s store=%s qty=%s",
+                order.order_number,
+                item.pk,
+                store_id,
+                item.quantity,
+            )
+
+
+def _link_legacy_checkout_reserve(order, item, store_id) -> None:
+    """
+    Заказы до привязки резервов: найти резерв оформления этой позиции по точному
+    совпадению (товар, склад, серия, количество, время оформления) и закрепить за ней.
+    Резерв, уже закреплённый за другой позицией, не берётся.
+    """
+    from apps.stores.models import StockMovement
+
+    created = order.created_at
+    if created is None:
+        return
+    candidates = (
+        StockMovement.objects.filter(
+            operation=StockMovement.OP_RESERVE,
+            success=True,
+            reason=CHECKOUT_RESERVE_REASON,
+            order_item__isnull=True,
+            product_id=item.product_id,
+            store_id=store_id,
+            onec_series_id=(item.onec_series_id or "").strip(),
+            quantity=int(item.quantity),
+            created_at__gte=created - timedelta(seconds=1),
+            created_at__lte=created + timedelta(minutes=5),
+        )
+        .order_by("created_at", "pk")
+        .values_list("pk", flat=True)
+    )
+    for pk in candidates[:5]:
+        if StockMovement.objects.filter(pk=pk, order_item__isnull=True).update(order=order, order_item=item):
+            logger.info("reserve_link result=legacy_linked order=%s item=%s movement=%s", order.pk, item.pk, pk)
+            return
+
+
+def order_reserve_problems(order) -> list[str]:
+    """
+    Проверка, что резерв держит именно этот заказ: по каждой позиции на её складе-источнике
+    сумма резервов позиции минус снятия по журналу StockMovement покрывает количество,
+    и строка Stock удерживает не меньше, чем нужно заказу. Резервы других заказов не учитываются.
+    Пустой список — всё сходится.
+    """
+    from apps.stores.models import Stock, StockMovement
+
+    problems: list[str] = []
+    need_by_row: dict[tuple, int] = {}
+    for item in _items_in_lock_order(order):
+        store_id = _item_source_store_id(order, item)
+        series = (item.onec_series_id or "").strip()
+        label = f"{item.product_title or item.product_id} (позиция {item.pk})"
+        if not store_id:
+            problems.append(f"{label}: не указан склад-источник")
+            continue
+        own = StockMovement.objects.filter(
+            order_item=item,
+            success=True,
+            product_id=item.product_id,
+            store_id=store_id,
+            onec_series_id=series,
+        )
+        if not own.filter(operation=StockMovement.OP_RESERVE, reason=CHECKOUT_RESERVE_REASON).exists():
+            _link_legacy_checkout_reserve(order, item, store_id)
+        reserved = sum(own.filter(operation=StockMovement.OP_RESERVE).values_list("quantity", flat=True))
+        released = sum(own.filter(operation=StockMovement.OP_RELEASE).values_list("quantity", flat=True))
+        net = int(reserved) - int(released)
+        if net < int(item.quantity):
+            problems.append(f"{label}: резерв заказа {max(net, 0)} из {item.quantity} на складе-источнике")
+            continue
+        row_key = (item.product_id, store_id, series)
+        need_by_row[row_key] = need_by_row.get(row_key, 0) + int(item.quantity)
+
+    for (product_id, store_id, series), need in need_by_row.items():
+        row = Stock.objects.filter(product_id=product_id, store_id=store_id, onec_series_id=series).first()
+        held = int(row.reserved_quantity) if row else 0
+        if held < need:
+            problems.append(f"товар {product_id} на складе {store_id}: в резерве {held}, заказу нужно {need}")
+    return problems
 
 
 def allocate_series_for_quantity(

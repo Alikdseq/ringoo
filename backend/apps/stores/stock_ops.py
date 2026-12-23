@@ -338,6 +338,112 @@ def restock_at_store(
 
 
 @transaction.atomic
+def deduct_at_store(
+    product_id,
+    store_id,
+    amount: int,
+    *,
+    series_id: str = "",
+    idempotency_key: str,
+    order_id=None,
+    order_item_id=None,
+    reason: str = "",
+    source: str = "stock_ops.deduct_at_store",
+) -> bool:
+    """
+    Списание проданного количества со склада, где лежал резерв (OP_DEDUCTION).
+
+    Меняет только quantity: резерв закрывается отдельной операцией release.
+    Ключ одноразовый — любая запись с ним (в т.ч. неуспешная) делает повтор no-op,
+    иначе повтор события списал бы товар второй раз. quantity не уходит ниже нуля;
+    в журнал пишется запрошенное количество — его вычитает сверка со снимком 1С.
+    """
+    key = _require_idempotency_key(idempotency_key)
+    amount = int(amount)
+    if amount < 1:
+        return False
+    if StockMovement.objects.filter(idempotency_key=key).exists():
+        return True
+    series = (series_id or "").strip()
+    stock = (
+        Stock.objects.select_for_update()
+        .filter(product_id=product_id, store_id=store_id, onec_series_id=series)
+        .first()
+    )
+    if stock is None:
+        record_stock_movement(
+            operation=StockMovement.OP_DEDUCTION,
+            idempotency_key=key,
+            quantity=amount,
+            product_id=product_id,
+            store_id=store_id,
+            order_id=order_id,
+            order_item_id=order_item_id,
+            onec_series_id=series,
+            reason=reason,
+            source=source,
+            success=False,
+            error_message="stock_row_missing",
+        )
+        return False
+    qty_before = int(stock.quantity)
+    take = min(amount, max(0, qty_before))
+    if take:
+        Stock.objects.filter(pk=stock.pk).update(
+            quantity=F("quantity") - take,
+            updated_at=timezone.now(),
+        )
+    stock.refresh_from_db(fields=["quantity", "reserved_quantity"])
+    record_stock_movement(
+        operation=StockMovement.OP_DEDUCTION,
+        idempotency_key=key,
+        quantity=amount,
+        product_id=product_id,
+        store_id=store_id,
+        order_id=order_id,
+        order_item_id=order_item_id,
+        reserved_before=int(stock.reserved_quantity),
+        reserved_after=int(stock.reserved_quantity),
+        stock_quantity_before=qty_before,
+        stock_quantity_after=int(stock.quantity),
+        onec_series_id=series,
+        reason=reason,
+        source=source,
+        success=True,
+        error_message="" if take == amount else "quantity_short",
+    )
+    return take == amount
+
+
+def deducted_since(as_of, keys: Iterable[tuple[str, str, str]]) -> dict[tuple[str, str, str], int]:
+    """
+    Списания Ringoo, сделанные не раньше момента выгрузки снимка 1С (as_of).
+
+    1С проводит продажу до отправки closed+completed, поэтому списание, сделанное до
+    начала выгрузки, в снимке уже учтено, а более позднее — ещё нет и вычитается.
+    Ключ — (product_id, store_id, series_id) строками. Без as_of — пустой результат.
+    """
+    wanted = {(str(p), str(s), (ser or "").strip()) for p, s, ser in keys}
+    if as_of is None or not wanted:
+        return {}
+    product_ids = {k[0] for k in wanted}
+    store_ids = {k[1] for k in wanted}
+    out: dict[tuple[str, str, str], int] = {}
+    for p_chunk in _chunked(sorted(product_ids), _BATCH_IN_CHUNK):
+        rows = StockMovement.objects.filter(
+            operation=StockMovement.OP_DEDUCTION,
+            created_at__gte=as_of,
+            product_id__in=list(p_chunk),
+            store_id__in=list(store_ids),
+        ).values_list("product_id", "store_id", "onec_series_id", "quantity")
+        for product_id, store_id, series_id, qty in rows:
+            key = (str(product_id), str(store_id), (series_id or "").strip())
+            if key in wanted:
+                out[key] = out.get(key, 0) + int(qty)
+    return out
+
+
+@transaction.atomic
 def apply_onec_stock_upsert(
     *,
     product_id,
@@ -348,12 +454,15 @@ def apply_onec_stock_upsert(
     idempotency_key: str | None = None,
     run_id: str | None = None,
     source: str = "onec.importer",
+    snapshot_as_of=None,
 ) -> tuple[Any, bool]:
     """
     Импорт остатка из 1С → reconciliation в журнале.
 
     Идемпотентность привязана к запуску импорта (run_id / явный ключ), а не к qty.
     reserved_quantity не перезаписывается.
+    snapshot_as_of — момент выгрузки снимка: списания Ringoo после него вычитаются
+    из абсолютного остатка 1С (см. deducted_since).
     Возвращает (stock_row, applied): applied=False если успешный ключ уже был.
     """
     series_id = (series_id or "").strip()
@@ -375,15 +484,24 @@ def apply_onec_stock_upsert(
             return row, False
         prior.delete()
 
-    existing = Stock.objects.filter(product_id=product_id, store_id=store_id, onec_series_id=series_id).first()
+    existing = (
+        Stock.objects.select_for_update()
+        .filter(product_id=product_id, store_id=store_id, onec_series_id=series_id)
+        .first()
+    )
     qty_before = int(existing.quantity) if existing else 0
     res_before = int(existing.reserved_quantity) if existing else 0
+    # Списания читаются после блокировки строки: параллельное списание либо уже
+    # закоммичено и видно здесь, либо ждёт коммита импорта и спишет от нового значения.
+    pending = deducted_since(snapshot_as_of, [(product_id, store_id, series_id)]).get(
+        (str(product_id), str(store_id), series_id), 0
+    )
     row, created = Stock.objects.update_or_create(
         product_id=product_id,
         store_id=store_id,
         onec_series_id=series_id,
         defaults={
-            "quantity": max(0, int(quantity)),
+            "quantity": max(0, int(quantity) - pending),
             "onec_series_name": (series_name or "")[:255],
         },
     )
@@ -429,6 +547,7 @@ def apply_onec_stock_upserts_batch(
     *,
     run_id: str,
     source: str = "onec.importer",
+    snapshot_as_of=None,
 ) -> dict[str, int]:
     """
     Batch-вариант apply_onec_stock_upsert для полного снимка.
@@ -437,7 +556,8 @@ def apply_onec_stock_upserts_batch(
     - idempotency по run_id (ключ без qty);
     - reserved_quantity не перезаписывается;
     - StockMovement на каждую applied-позицию;
-    - семантику ONEC-024 (failed prior → retry).
+    - семантику ONEC-024 (failed prior → retry);
+    - списания Ringoo после snapshot_as_of вычитаются из остатка 1С.
 
     Не дробит внешнюю транзакцию apply_catalog_import (ONEC-014):
     при вызове из уже atomic-блока создаётся savepoint.
@@ -491,9 +611,20 @@ def apply_onec_stock_upserts_batch(
     product_ids = {p.product_id for _, p, *_ in pending}
     store_ids = {p.store_id for _, p, *_ in pending}
     existing_map: dict[tuple[str, str, str], Stock] = {}
-    for row in Stock.objects.filter(product_id__in=product_ids, store_id__in=store_ids).iterator():
+    # Блокировка в порядке pk до чтения списаний — как в apply_onec_stock_upsert.
+    locked_rows = (
+        Stock.objects.select_for_update()
+        .filter(product_id__in=product_ids, store_id__in=store_ids)
+        .order_by("pk")
+    )
+    for row in locked_rows:
         # Нормализуем UUID/str: stocks_to_zero несёт site_* как str из плана.
         existing_map[(str(row.product_id), str(row.store_id), row.onec_series_id or "")] = row
+
+    deducted = deducted_since(
+        snapshot_as_of,
+        [(raw.product_id, raw.store_id, series_id) for _, raw, series_id, _, _ in pending],
+    )
 
     to_create: list[Stock] = []
     to_update: list[Stock] = []
@@ -502,6 +633,7 @@ def apply_onec_stock_upserts_batch(
 
     for key, raw, series_id, series_name, qty in pending:
         map_key = (str(raw.product_id), str(raw.store_id), series_id)
+        qty = max(0, qty - deducted.get(map_key, 0))
         existing = existing_map.get(map_key)
         if existing is None:
             qty_before = 0

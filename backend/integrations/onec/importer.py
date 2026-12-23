@@ -1508,6 +1508,21 @@ def apply_catalog_import_by_plan_id(
     )
 
 
+def _plan_snapshot_as_of(plan_id):
+    """
+    Момент, на который 1С отдала остатки плана: начало DRY-RUN (до запроса в 1С),
+    иначе создание плана. Списания Ringoo после него снимок ещё не содержит.
+    """
+    from apps.products.sync_models import OneCCatalogImportPlan
+
+    row = OneCCatalogImportPlan.objects.select_related("dry_run_sync_log").filter(pk=plan_id).first()
+    if row is None:
+        return None
+    sync = row.dry_run_sync_log
+    started = getattr(sync, "started_at", None) if sync is not None else None
+    return started or row.created_at
+
+
 @transaction.atomic
 def _apply_catalog_import_plan(
     plan: CatalogImportPlan,
@@ -1741,12 +1756,13 @@ def _apply_catalog_import_plan(
                 )
             )
 
+    snapshot_as_of = _plan_snapshot_as_of(expected_plan_id)
     if upsert_items:
-        up = apply_onec_stock_upserts_batch(upsert_items, run_id=run_id)
+        up = apply_onec_stock_upserts_batch(upsert_items, run_id=run_id, snapshot_as_of=snapshot_as_of)
         stock_upserts = up["applied"]
         stock_skipped_idempotent += up["skipped_idempotent"]
     if zero_items:
-        zr = apply_onec_stock_upserts_batch(zero_items, run_id=run_id)
+        zr = apply_onec_stock_upserts_batch(zero_items, run_id=run_id, snapshot_as_of=snapshot_as_of)
         stock_zeros = zr["applied"]
         stock_skipped_idempotent += zr["skipped_idempotent"]
 

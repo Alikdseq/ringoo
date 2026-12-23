@@ -297,6 +297,7 @@ class OrderListCreateView(APIView):
                 from apps.stores.models import Store as StoreModel
                 from integrations.onec.orders import (
                     InsufficientStockAtStore,
+                    link_checkout_reservation,
                     plan_and_reserve_at_store,
                     plan_and_reserve_for_pickup,
                 )
@@ -334,7 +335,7 @@ class OrderListCreateView(APIView):
                     except InsufficientStockAtStore as exc:
                         raise InsufficientStockError() from exc
                     for line in lines:
-                        OrderItem.objects.create(
+                        order_item = OrderItem.objects.create(
                             order=order,
                             product=product,
                             product_title=product.title,
@@ -350,6 +351,7 @@ class OrderListCreateView(APIView):
                             color_slug=it.get("color_slug") or "",
                             color_hex=it.get("color_hex") or "",
                         )
+                        link_checkout_reservation(order, order_item, line.get("reserve_key", ""))
 
                 if order_needs_transfer:
                     order.transfer_state = Order.TRANSFER_AWAITING_ARRIVAL
