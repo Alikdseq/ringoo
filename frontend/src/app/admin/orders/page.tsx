@@ -28,6 +28,15 @@ import { getFriendlyErrorMessage } from '@/lib/errors';
 
 const STATUS_LABELS = ORDER_STATUS_LABELS;
 
+/**
+ * Подписи селекта статуса заказа. Закрытый заказ различается по closure_result,
+ * но значение селекта остаётся `closed` (меняется только подпись).
+ */
+const statusLabelsFor = (order: Order): Record<string, string> => ({
+  ...STATUS_LABELS,
+  closed: orderStatusLabel('closed', { closureResult: order.closure_result }),
+});
+
 const DELIVERY_LABELS: Record<string, string> = {
   pickup: 'Самовывоз',
   delivery: 'Доставка',
@@ -305,7 +314,8 @@ export default function AdminOrdersPage() {
                         value={order.status}
                         disabled={
                           statusMutation.isPending ||
-                          allowedOrderStatusOptions(order.status, STATUS_LABELS).length <= 1
+                          allowedOrderStatusOptions(order.status, statusLabelsFor(order)).length <=
+                            1
                         }
                         onChange={e =>
                           statusMutation.mutate({
@@ -315,7 +325,7 @@ export default function AdminOrdersPage() {
                         }
                         className="rounded-full border border-zinc-200 bg-white px-2 py-1 text-xs"
                       >
-                        {allowedOrderStatusOptions(order.status, STATUS_LABELS).map(
+                        {allowedOrderStatusOptions(order.status, statusLabelsFor(order)).map(
                           ({ value, label }) => (
                             <option key={value} value={value}>
                               {label}
@@ -536,8 +546,10 @@ export default function AdminOrdersPage() {
                       value={selectedOrder.status}
                       disabled={
                         statusMutation.isPending ||
-                        allowedOrderStatusOptions(selectedOrder.status, STATUS_LABELS).length <=
-                          1
+                        allowedOrderStatusOptions(
+                          selectedOrder.status,
+                          statusLabelsFor(selectedOrder)
+                        ).length <= 1
                       }
                       onChange={e =>
                         statusMutation.mutate({
@@ -547,7 +559,10 @@ export default function AdminOrdersPage() {
                       }
                       className="ml-2 rounded-full border border-zinc-200 bg-white px-2 py-1 text-xs"
                     >
-                      {allowedOrderStatusOptions(selectedOrder.status, STATUS_LABELS).map(
+                      {allowedOrderStatusOptions(
+                        selectedOrder.status,
+                        statusLabelsFor(selectedOrder)
+                      ).map(
                         ({ value, label }) => (
                           <option key={value} value={value}>
                             {label}
