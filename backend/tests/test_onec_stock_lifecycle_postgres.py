@@ -144,6 +144,67 @@ class StockLifecyclePostgresTests(TransactionTestCase):
         order.refresh_from_db()
         self.assertTrue(order.is_cancelled())
 
+    def _reserve(self, qty=1):
+        return stock_ops.reserve_at_store(
+            self.product.pk, self.source.pk, qty, idempotency_key=f"reserve:checkout:{uuid.uuid4().hex}"
+        )
+
+    def test_reserve_waiting_for_snapshot_lands_on_onec_quantity(self):
+        """Снимок держит строку; резерв ждёт коммита и ложится поверх физического остатка 1С."""
+        self._reserve(3)
+        applied = threading.Event()
+        results = []
+
+        def snapshot_slowly():
+            with transaction.atomic():
+                stock_ops.apply_onec_stock_upserts_batch(
+                    [stock_ops.OnecStockUpsertItem(self.product.pk, self.source.pk, "", "", 10)],
+                    run_id=f"pg-{uuid.uuid4().hex}",
+                    snapshot_as_of=timezone.now(),
+                )
+                applied.set()
+                time.sleep(1.0)
+
+        def reserve():
+            applied.wait(5)
+            results.append(self._reserve(7))
+
+        errors = _run_threads(snapshot_slowly, reserve)
+        self.assertEqual(errors, [])
+        self.assertEqual(results, [True])
+        self.assertEqual(self._row(), (10, 10))
+        self.assertFalse(self._reserve(1))
+
+    def test_snapshot_waiting_for_reserve_keeps_it(self):
+        """Резерв держит строку; снимок ждёт и не трогает reserved_quantity."""
+        started = threading.Event()
+
+        def reserve_slowly():
+            with transaction.atomic():
+                assert self._reserve(2)
+                started.set()
+                time.sleep(1.0)
+
+        def snapshot():
+            started.wait(5)
+            stock_ops.apply_onec_stock_upserts_batch(
+                [stock_ops.OnecStockUpsertItem(self.product.pk, self.source.pk, "", "", 10)],
+                run_id=f"pg-{uuid.uuid4().hex}",
+                snapshot_as_of=timezone.now(),
+            )
+
+        errors = _run_threads(reserve_slowly, snapshot)
+        self.assertEqual(errors, [])
+        self.assertEqual(self._row(), (10, 2))
+
+    def test_last_available_unit_with_existing_reserves(self):
+        self._reserve(4)
+        results = []
+        errors = _run_threads(*(lambda: results.append(self._reserve(1)) for _ in range(2)))
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(results), [False, True])
+        self.assertEqual(self._row(), (5, 5))
+
     def test_snapshot_waiting_for_completion_subtracts_it(self):
         """Выдача держит строку; снимок (до продажи) ждёт и вычитает свежее списание."""
         order = self._order()

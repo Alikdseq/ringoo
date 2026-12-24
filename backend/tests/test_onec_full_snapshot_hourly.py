@@ -254,7 +254,7 @@ class FullSnapshotZeroingTests(TestCase):
         self._apply(
             _row(
                 "N-FS",
-                2,
+                1,
                 sklad="Беслан",
                 sklad_id=BESLAN,
                 series="SERIES-BOX",
@@ -262,7 +262,7 @@ class FullSnapshotZeroingTests(TestCase):
             ),
             _row(
                 "N-FS",
-                5,
+                0,
                 sklad="Кирова",
                 sklad_id=KIROVA,
                 series="SERIES-BOX",
@@ -273,13 +273,13 @@ class FullSnapshotZeroingTests(TestCase):
             Stock.objects.get(
                 product=self.product, store=self.beslan, onec_series_id="SERIES-BOX"
             ).quantity,
-            2,
+            1,
         )
         self.assertEqual(
             Stock.objects.get(
                 product=self.product, store=self.kirova, onec_series_id="SERIES-BOX"
             ).quantity,
-            5,
+            0,
         )
 
     def test_explicit_zero_row(self):

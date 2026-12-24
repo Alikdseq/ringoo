@@ -261,7 +261,7 @@ class OneCStockUpsertOscillationTests(TestCase):
             store_id=self.store.pk,
             series_id="ser-A",
             series_name="A",
-            quantity=3,
+            quantity=1,
             run_id="multi-1",
         )
         apply_onec_stock_upsert(
@@ -269,7 +269,7 @@ class OneCStockUpsertOscillationTests(TestCase):
             store_id=self.store.pk,
             series_id="ser-B",
             series_name="B",
-            quantity=7,
+            quantity=0,
             run_id="multi-1",
         )
         apply_onec_stock_upsert(
@@ -277,15 +277,15 @@ class OneCStockUpsertOscillationTests(TestCase):
             store_id=store2.pk,
             series_id="ser-A",
             series_name="A",
-            quantity=9,
+            quantity=0,
             run_id="multi-1",
         )
         a = Stock.objects.get(product=self.product, store=self.store, onec_series_id="ser-A")
         b = Stock.objects.get(product=self.product, store=self.store, onec_series_id="ser-B")
         c = Stock.objects.get(product=self.product, store=store2, onec_series_id="ser-A")
-        self.assertEqual(a.quantity, 3)
-        self.assertEqual(b.quantity, 7)
-        self.assertEqual(c.quantity, 9)
+        self.assertEqual(a.quantity, 1)
+        self.assertEqual(b.quantity, 0)
+        self.assertEqual(c.quantity, 0)
 
 
 class OneCCatalogPlanReapplyTests(TestCase):

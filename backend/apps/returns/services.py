@@ -270,7 +270,7 @@ def inspect_and_maybe_restock(
     нельзя молча брать order.store или OrderItem.source_store — физическое
     поступление может отличаться от источника резерва/точки выдачи.
     """
-    from apps.stores.models import Store
+    from apps.stores.models import StockMovement, Store
 
     rr = ReturnRequest.objects.select_for_update().get(pk=rr.pk)
     if rr.status not in (
@@ -302,19 +302,31 @@ def inspect_and_maybe_restock(
             store = Store.objects.filter(pk=target_store, is_active=True).first()
             if store is None:
                 raise ValueError("Склад возврата не найден или неактивен")
+            key = f"return_restock:{item.pk}:{item.restocked_quantity + restock_qty}"
             stock_ops.restock_at_store(
                 product_id=item.order_item.product_id,
                 store_id=store.pk,
                 amount=restock_qty,
                 series_id=item.onec_series_id or "",
-                idempotency_key=f"return_restock:{item.pk}:{item.restocked_quantity + restock_qty}",
+                idempotency_key=key,
                 order_id=rr.order_id,
                 order_item_id=item.order_item_id,
                 reason=f"return:{rr.number}",
                 source="returns.inspect",
             )
-            item.restocked_quantity += restock_qty
-            item.restock_store_id = store.pk
+            # Учитывается только реально принятое на склад: серия, уже числящаяся на складе,
+            # не пополняется (движения нет) и возвращённой не считается.
+            added = (
+                StockMovement.objects.filter(
+                    idempotency_key=key, operation=StockMovement.OP_RESTOCK, success=True
+                )
+                .values_list("quantity", flat=True)
+                .first()
+                or 0
+            )
+            if added:
+                item.restocked_quantity += added
+                item.restock_store_id = store.pk
         item.save()
     if any(i.restocked_quantity > 0 for i in rr.items.all()):
         transition_return(rr, ReturnRequest.STATUS_RESTOCKED, actor=actor, message="restock")

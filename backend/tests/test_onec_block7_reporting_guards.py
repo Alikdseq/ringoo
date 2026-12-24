@@ -89,8 +89,8 @@ class SyncLogCountersTests(TestCase):
 
     def test_dry_run_does_not_mutate_and_counts_planned(self):
         xml = _xml(
-            _row("N-B7-1", "100", 3, series="IMEI", series_id="SER-1"),
-            _row("N-B7-1", "100", 2, series="IMEI2", series_id="SER-2"),
+            _row("N-B7-1", "100", 1, series="IMEI", series_id="SER-1"),
+            _row("N-B7-1", "100", 1, series="IMEI2", series_id="SER-2"),
         )
         plan = plan_catalog_import_from_xml_strings(FOLDERS, xml, mode=ImportMode.DRY_RUN)
         self.assertTrue(plan.apply_allowed, plan.apply_blockers)

@@ -24,6 +24,7 @@ from apps.products.cache_utils import SCOPE_CATEGORIES, SCOPE_PRODUCTS, invalida
 from apps.products.models import Category, Product
 from apps.products.utils import unique_product_slug
 from apps.stores.models import Stock, Store
+from apps.stores.stock_ops import SERIES_MAX_QUANTITY
 from apps.stores.utils import transliterate_ru
 
 from .parser import (
@@ -914,6 +915,35 @@ def _plan_products(
                 )
                 continue
 
+            if series_id and row.parse_quantity() > SERIES_MAX_QUANTITY:
+                stock_actions.append(
+                    StockAction(
+                        onec_code=code,
+                        sklad=row.sklad,
+                        sklad_id=sklad_id,
+                        quantity=None,
+                        quantity_status="rejected",
+                        action="skip",
+                        notes=f"Серия — одна единица, получено {row.quantity_raw!r}",
+                        series=series_name,
+                        series_id=series_id,
+                    )
+                )
+                issues.append(
+                    {
+                        "type": "series_quantity_above_one",
+                        "severity": True,
+                        "onec_code": code,
+                        "field": "quantity",
+                        "value": (row.quantity_raw or "")[:64],
+                        "series_id": series_id,
+                        "sklad": row.sklad,
+                        "sklad_id": sklad_id,
+                        "message": f"Количество серии {series_id} больше {SERIES_MAX_QUANTITY}: {row.quantity_raw}",
+                    }
+                )
+                continue
+
             # Новый товар без цены: нельзя создать Product → нельзя писать Stock.
             # Существующая карточка: остатки обновляем даже при price_blocked.
             if price_blocked and existing_for_stock is None:
@@ -1370,7 +1400,9 @@ def plan_from_parsed(
         "apply_blockers": len(apply_blockers),
         "issues": len(all_issues),
         "rejected_positions": sum(
-            1 for i in all_issues if i.get("type") in ("rejected_price", "rejected_quantity", "invalid_quantity")
+            1
+            for i in all_issues
+            if i.get("type") in ("rejected_price", "rejected_quantity", "invalid_quantity", "series_quantity_above_one")
         ),
         "series_rows": issue_counts["series_rows"],
         "missing_category_products": sum(1 for i in all_issues if i.get("type") == "product_missing_category"),

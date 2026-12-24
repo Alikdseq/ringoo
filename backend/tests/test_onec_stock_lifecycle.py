@@ -884,6 +884,308 @@ class SnapshotReconciliationTests(_Lifecycle):
         self.assertIsNone(_plan_snapshot_as_of(uuid.uuid4()))
 
 
+class PhysicalReserveAvailableTests(_Lifecycle):
+    """
+    Физический остаток 1С (quantity), резерв Ringoo (reserved_quantity) и доступное (разность)
+    на полном жизненном цикле: снимок 1С не трогает резерв и не вычитает его второй раз.
+    """
+
+    def setUp(self):
+        super().setUp()
+        Stock.objects.filter(product=self.p2, store=self.b).update(quantity=10)
+        self.orders = [self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY) for _ in range(3)]
+        self.assertEqual(self._state(), (10, 3, 7))
+
+    def _state(self, store=None):
+        store = store or self.b
+        qty, reserved = self._qr(self.p2, store)
+        return qty, reserved, Stock.available_quantity_at_store(self.p2.pk, store.pk)
+
+    def _sync(self, qty, as_of=None, run=None):
+        return stock_ops.apply_onec_stock_upserts_batch(
+            [stock_ops.OnecStockUpsertItem(self.p2.pk, self.b.pk, "", "", qty)],
+            run_id=run or f"sync-{uuid.uuid4().hex}",
+            snapshot_as_of=as_of or timezone.now(),
+        )
+
+    def _ops(self, *operations):
+        return StockMovement.objects.filter(operation__in=operations).count()
+
+    def test_sync_with_existing_reserve(self):
+        self._sync(10)
+        self.assertEqual(self._state(), (10, 3, 7))
+        stock_ops.apply_onec_stock_upsert(
+            product_id=self.p2.pk,
+            store_id=self.b.pk,
+            series_id="",
+            series_name="",
+            quantity=10,
+            snapshot_as_of=timezone.now(),
+        )
+        self.assertEqual(self._state(), (10, 3, 7))
+        for order in self.orders:
+            self.assertEqual(order_reserve_problems(order), [])
+
+    def test_repeated_sync_changes_nothing(self):
+        stock_ops_before = self._ops(
+            StockMovement.OP_RESERVE, StockMovement.OP_RELEASE, StockMovement.OP_DEDUCTION, StockMovement.OP_RESTOCK
+        )
+        self._sync(10, run="same-run")
+        reconciliations = self._ops(StockMovement.OP_RECONCILIATION)
+        for _ in range(3):
+            self.assertEqual(self._sync(10, run="same-run")["skipped_idempotent"], 1)
+        self.assertEqual(self._ops(StockMovement.OP_RECONCILIATION), reconciliations)
+        for _ in range(3):
+            self._sync(10)
+            self.assertEqual(self._state(), (10, 3, 7))
+        self.assertEqual(
+            StockMovement.objects.filter(operation=StockMovement.OP_RECONCILIATION, quantity__gt=0).count(), 0
+        )
+        self.assertEqual(
+            self._ops(
+                StockMovement.OP_RESERVE,
+                StockMovement.OP_RELEASE,
+                StockMovement.OP_DEDUCTION,
+                StockMovement.OP_RESTOCK,
+            ),
+            stock_ops_before,
+        )
+
+    def test_cancel_unfinished_order_releases_only_reserve(self):
+        self.assertEqual(self._post(self.orders[0], "pra-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._state(), (10, 2, 8))
+        self.assertEqual(self._ops(StockMovement.OP_RESTOCK, StockMovement.OP_DEDUCTION), 0)
+        self._sync(10)
+        self.assertEqual(self._state(), (10, 2, 8))
+
+    def test_completion_deducts_once_and_releases_once(self):
+        order = self.orders[0]
+        self.assertEqual(self._post(order, "pra-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._state(), (9, 2, 7))
+        self.assertEqual(self._post(order, "pra-done", "closed", "completed").data["duplicate"], True)
+        self.assertEqual(self._post(order, "pra-done-2", "closed", "completed").status_code, 200)
+        self.assertEqual(self._state(), (9, 2, 7))
+        self.assertEqual(self._deductions(order).count(), 1)
+        self.assertEqual(
+            StockMovement.objects.filter(operation=StockMovement.OP_RELEASE, order=order, success=True).count(), 1
+        )
+
+    def test_sync_after_completion_does_not_restore_sold_unit(self):
+        before_sale = timezone.now() - timedelta(minutes=1)
+        self.assertEqual(self._post(self.orders[0], "pra-done-s", "closed", "completed").status_code, 200)
+        # Снимок снят до продажи (10): продажа вычитается, проданная единица не возвращается.
+        self._sync(10, as_of=before_sale)
+        self.assertEqual(self._state(), (9, 2, 7))
+        # Снимок после продажи (9) — как есть.
+        self._sync(9)
+        self.assertEqual(self._state(), (9, 2, 7))
+        # 1С продала ещё одну единицу вне Ringoo: резерв остаётся, доступное уменьшается.
+        self._sync(8)
+        self.assertEqual(self._state(), (8, 2, 6))
+
+    def test_sync_below_reserve_keeps_reserve_and_blocks_new_reserve(self):
+        self._sync(2)
+        self.assertEqual(self._state(), (2, 3, 0))
+        self.assertFalse(stock_ops.reserve_at_store(self.p2.pk, self.b.pk, 1))
+        self._sync(10)
+        self.assertEqual(self._state(), (10, 3, 7))
+
+    def test_stores_are_independent(self):
+        Stock.objects.filter(product=self.p2, store=self.c).update(quantity=5)
+        other = self._order([(self.p2, self.c, 1)], status=Order.STATUS_READY)
+        self.assertEqual(self._state(self.c), (5, 1, 4))
+        self.assertEqual(self._state(), (10, 3, 7))
+
+        self._sync(10)
+        self.assertEqual(self._post(self.orders[0], "st-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._post(self.orders[1], "st-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._post(self.orders[0], "st-cancel-done", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._state(), (10, 1, 9))
+        self.assertEqual(self._state(self.c), (5, 1, 4))
+        self.assertEqual(order_reserve_problems(other), [])
+
+    def test_repeated_completion_and_cancel_events(self):
+        order = self.orders[0]
+        for event_id in ("rep-done", "rep-done", "rep-done-2"):
+            self._post(order, event_id, "closed", "completed")
+        self.assertEqual(self._state(), (9, 2, 7))
+        for event_id in ("rep-cancel", "rep-cancel", "rep-cancel-2"):
+            self.assertEqual(self._post(order, event_id, "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._state(), (10, 2, 8))
+        self.assertEqual(self._deductions(order).count(), 1)
+        self.assertEqual(StockMovement.objects.filter(operation=StockMovement.OP_RESTOCK, order=order).count(), 1)
+        self.assertEqual(
+            StockMovement.objects.filter(operation=StockMovement.OP_RELEASE, order=order, success=True).count(), 1
+        )
+
+
+class SerialStockLifecycleTests(_Lifecycle):
+    """Серия — одна физическая единица на складе: 0 или 1 при любых событиях и снимках."""
+
+    SERIES = ("00000004", "00000005", "00000006")
+
+    def setUp(self):
+        super().setUp()
+        Stock.objects.filter(product=self.p1, store=self.b).delete()
+        for sid in self.SERIES:
+            Stock.objects.create(product=self.p1, store=self.b, quantity=1, onec_series_id=sid, onec_series_name=sid)
+
+    def _series_order(self, sid, status=Order.STATUS_READY):
+        self.n += 1
+        order = Order.objects.create(
+            order_number=f"ORD-SR-{self.n:04d}",
+            full_name="Покупатель",
+            phone="+79000000000",
+            delivery_type=Order.DELIVERY_PICKUP,
+            store=self.b,
+            payment_type=Order.PAYMENT_CASH,
+            status=status,
+            total_amount=Decimal("100"),
+            consent_personal_data=True,
+        )
+        item = OrderItem.objects.create(
+            order=order,
+            product=self.p1,
+            product_title=self.p1.title,
+            quantity=1,
+            price=Decimal("100"),
+            item_total=Decimal("100"),
+            source_store=self.b,
+            onec_series_id=sid,
+        )
+        key = f"reserve:checkout:{uuid.uuid4().hex}"
+        self.assertTrue(
+            stock_ops.reserve_at_store(
+                self.p1.pk, self.b.pk, 1, series_id=sid, idempotency_key=key, reason=CHECKOUT_RESERVE_REASON
+            )
+        )
+        link_checkout_reservation(order, item, key)
+        return order
+
+    def _s(self, sid):
+        row = Stock.objects.get(product=self.p1, store=self.b, onec_series_id=sid)
+        return row.quantity, row.reserved_quantity
+
+    def _sync(self, quantities, as_of=None):
+        stock_ops.apply_onec_stock_upserts_batch(
+            [stock_ops.OnecStockUpsertItem(self.p1.pk, self.b.pk, sid, sid, q) for sid, q in quantities.items()],
+            run_id=f"sr-{uuid.uuid4().hex}",
+            snapshot_as_of=as_of or timezone.now(),
+        )
+
+    def _all_series_ok(self):
+        for row in Stock.objects.filter(product=self.p1).exclude(onec_series_id=""):
+            self.assertLessEqual(row.quantity, 1, row.onec_series_id)
+
+    def test_reserved_series_is_not_available_to_another_order(self):
+        self._series_order("00000004")
+        self.assertEqual(self._s("00000004"), (1, 1))
+        self.assertFalse(stock_ops.reserve_at_store(self.p1.pk, self.b.pk, 1, series_id="00000004"))
+        self.assertEqual(self._s("00000004"), (1, 1))
+        self.assertEqual(Stock.available_quantity_at_store(self.p1.pk, self.b.pk), 2)
+
+    def test_repeated_sync_of_reserved_series(self):
+        self._series_order("00000004")
+        for _ in range(3):
+            self._sync({sid: 1 for sid in self.SERIES})
+            self.assertEqual(self._s("00000004"), (1, 1))
+            self.assertEqual(self._s("00000005"), (1, 0))
+        self.assertEqual(Stock.available_quantity_at_store(self.p1.pk, self.b.pk), 2)
+        self._all_series_ok()
+
+    def test_complete_then_sync(self):
+        before_sale = timezone.now() - timedelta(minutes=1)
+        order = self._series_order("00000004")
+        self.assertEqual(self._post(order, "sr-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._s("00000004"), (0, 0))
+        self._sync({"00000004": 1}, as_of=before_sale)
+        self.assertEqual(self._s("00000004"), (0, 0))
+        self._sync({"00000004": 0})
+        self.assertEqual(self._s("00000004"), (0, 0))
+        self._all_series_ok()
+
+    def test_cancel_unfinished_series_order(self):
+        order = self._series_order("00000005")
+        self.assertEqual(self._post(order, "sr-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._s("00000005"), (1, 0))
+        self.assertFalse(StockMovement.objects.filter(operation=StockMovement.OP_RESTOCK).exists())
+        self.assertTrue(stock_ops.reserve_at_store(self.p1.pk, self.b.pk, 1, series_id="00000005"))
+
+    def test_cancel_completed_series_order_and_repeat(self):
+        order = self._series_order("00000006")
+        self.assertEqual(self._post(order, "sr-c-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._s("00000006"), (0, 0))
+        for event_id in ("sr-c-cancel", "sr-c-cancel", "sr-c-cancel-2"):
+            self.assertEqual(self._post(order, event_id, "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._s("00000006"), (1, 0))
+        restock = StockMovement.objects.get(operation=StockMovement.OP_RESTOCK, order=order)
+        self.assertEqual((restock.onec_series_id, restock.store_id, restock.quantity), ("00000006", self.b.pk, 1))
+        self._all_series_ok()
+
+    def test_return_already_in_snapshot_does_not_double_series(self):
+        order = self._series_order("00000004")
+        self.assertEqual(self._post(order, "sr-d-done", "closed", "completed").status_code, 200)
+        # 1С провела возврат, снимок после него пришёл раньше события отмены.
+        self._sync({"00000004": 1}, as_of=timezone.now() + timedelta(seconds=1))
+        self.assertEqual(self._s("00000004"), (1, 0))
+        with self.assertLogs("apps.stores.stock_ops", level="WARNING") as logs:
+            self.assertEqual(self._post(order, "sr-d-cancel", "closed", "cancelled").status_code, 200)
+        self.assertIn("series_already_in_stock", "".join(logs.output))
+        self.assertEqual(self._s("00000004"), (1, 0))
+        order.refresh_from_db()
+        self.assertTrue(order.is_cancelled())
+        self._all_series_ok()
+
+    def test_snapshot_with_net_return_caps_series_at_one(self):
+        order = self._series_order("00000004")
+        deduction = self._complete_series(order)
+        self.assertEqual(self._post(order, "sr-n-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._s("00000004"), (1, 0))
+        StockMovement.objects.filter(operation=StockMovement.OP_RESTOCK, order=order).update(
+            created_at=deduction.created_at + timedelta(minutes=2)
+        )
+        # Снимок после продажи и возврата в 1С (1), но до возврата в Ringoo: нетто -1.
+        with self.assertLogs("apps.stores.stock_ops", level="WARNING") as logs:
+            self._sync({"00000004": 1}, as_of=deduction.created_at + timedelta(minutes=1))
+        self.assertIn("series_quantity_capped", "".join(logs.output))
+        self.assertEqual(self._s("00000004"), (1, 0))
+        self._all_series_ok()
+
+    def _complete_series(self, order):
+        self.assertEqual(self._post(order, f"done-{order.pk}", "closed", "completed").status_code, 200)
+        return self._deductions(order).get()
+
+    def test_series_quantity_two_is_never_written(self):
+        with self.assertLogs("apps.stores.stock_ops", level="WARNING"):
+            self._sync({"00000004": 2})
+        self.assertEqual(self._s("00000004"), (1, 0))
+        with self.assertLogs("apps.stores.stock_ops", level="WARNING"):
+            stock_ops.restock_at_store(self.p1.pk, self.b.pk, 1, series_id="00000005", idempotency_key="sr-x-1")
+        self.assertEqual(self._s("00000005"), (1, 0))
+        Stock.objects.filter(product=self.p1, store=self.b, onec_series_id="00000006").update(quantity=0)
+        with self.assertLogs("apps.stores.stock_ops", level="WARNING"):
+            stock_ops.restock_at_store(self.p1.pk, self.b.pk, 2, series_id="00000006", idempotency_key="sr-x-2")
+        self.assertEqual(self._s("00000006"), (1, 0))
+        row = Stock.objects.get(product=self.p1, store=self.b, onec_series_id="00000004")
+        with self.assertRaises(ValueError):
+            stock_ops.apply_quantity_correction(row, new_quantity=2)
+        self.assertEqual(self._s("00000004"), (1, 0))
+        self._all_series_ok()
+
+    def test_non_serial_rows_are_not_capped(self):
+        stock_ops.restock_at_store(self.p2.pk, self.b.pk, 3, idempotency_key="ns-restock")
+        self.assertEqual(self._qr(self.p2, self.b), (8, 0))
+        self._batch_plain(12)
+        self.assertEqual(self._qr(self.p2, self.b), (12, 0))
+
+    def _batch_plain(self, qty):
+        stock_ops.apply_onec_stock_upserts_batch(
+            [stock_ops.OnecStockUpsertItem(self.p2.pk, self.b.pk, "", "", qty)],
+            run_id=f"ns-{uuid.uuid4().hex}",
+            snapshot_as_of=timezone.now(),
+        )
+
+
 class NoBonusTests(_Lifecycle):
     def test_no_bonus_on_any_onec_transition(self):
         self.assertFalse(settings.BONUS_ENABLED)

@@ -163,9 +163,16 @@ class SeriesTransferTests(TestCase):
         self.assertEqual(kept.quantity, 1)
         self.assertEqual(kept.reserved_quantity, 1)
 
-    def test_move_entire_series_quantity(self):
-        self._stock(self.beslan, "SERIES-010", 5)
-        self._apply(
+    def _assert_series_above_one_blocked(self, *rows: str):
+        plan = plan_catalog_import_from_xml_strings(FOLDERS, _xml(*rows), mode=ImportMode.APPLY)
+        self.assertFalse(plan.apply_allowed)
+        self.assertIn("series_quantity_above_one", {b.get("type") for b in plan.apply_blockers})
+        self.assertFalse([s for s in plan.stocks if s.action == "upsert" and s.quantity and int(s.quantity) > 1])
+        return plan
+
+    def test_series_quantity_above_one_blocks_move(self):
+        self._stock(self.beslan, "SERIES-010", 1)
+        self._assert_series_above_one_blocked(
             _row(
                 "N-MOVE",
                 5,
@@ -175,8 +182,8 @@ class SeriesTransferTests(TestCase):
                 series_id="SERIES-010",
             )
         )
-        self.assertEqual(self._qty(self.beslan, "SERIES-010"), 0)
-        self.assertEqual(self._qty(self.kirova, "SERIES-010"), 5)
+        self.assertEqual(self._qty(self.beslan, "SERIES-010"), 1)
+        self.assertFalse(Stock.objects.filter(store=self.kirova, onec_series_id="SERIES-010").exists())
 
     def test_explicit_zero_on_source_is_absolute(self):
         self._stock(self.beslan, "SERIES-001", 1)
@@ -205,10 +212,10 @@ class SeriesTransferTests(TestCase):
         )
         self.assertEqual(beslan_rows.count(), 1)
 
-    def test_partial_quantities_replace_not_add(self):
-        self._stock(self.beslan, "SERIES-BOX", 10)
-        self._stock(self.kirova, "SERIES-BOX", 5)
-        self._apply(
+    def test_series_quantities_above_one_block_import_and_keep_stock(self):
+        self._stock(self.beslan, "SERIES-BOX", 1)
+        self._stock(self.kirova, "SERIES-BOX", 0)
+        self._assert_series_above_one_blocked(
             _row(
                 "N-MOVE",
                 7,
@@ -226,8 +233,8 @@ class SeriesTransferTests(TestCase):
                 series_id="SERIES-BOX",
             ),
         )
-        self.assertEqual(self._qty(self.beslan, "SERIES-BOX"), 7)
-        self.assertEqual(self._qty(self.kirova, "SERIES-BOX"), 8)
+        self.assertEqual(self._qty(self.beslan, "SERIES-BOX"), 1)
+        self.assertEqual(self._qty(self.kirova, "SERIES-BOX"), 0)
 
     def test_repeat_import_does_not_duplicate_or_change_qty(self):
         self._stock(self.beslan, "SERIES-001", 1)
@@ -252,6 +259,30 @@ class SeriesTransferTests(TestCase):
         self.assertTrue(self.product.pk)
         self.product.refresh_from_db()
         self.assertTrue(self.product.is_active)
+
+    def test_reserved_series_survives_repeated_import(self):
+        self._stock(self.kirova, "SERIES-R", 1, reserved=1)
+        row = _row("N-MOVE", 1, sklad="Кирова", sklad_id=KIROVA, series="SERIES-R", series_id="SERIES-R")
+        for _ in range(2):
+            self._apply(row)
+            kept = Stock.objects.get(product=self.product, store=self.kirova, onec_series_id="SERIES-R")
+            self.assertEqual((kept.quantity, kept.reserved_quantity, kept.available_quantity), (1, 1, 0))
+
+    def test_series_quantity_two_blocks_reserved_series_unchanged(self):
+        self._stock(self.kirova, "SERIES-2", 1, reserved=1)
+        plan = self._assert_series_above_one_blocked(
+            _row("N-MOVE", 2, sklad="Кирова", sklad_id=KIROVA, series="SERIES-2", series_id="SERIES-2")
+        )
+        flagged = [i for i in plan.issues if i.get("type") == "series_quantity_above_one"]
+        self.assertEqual((flagged[0]["series_id"], flagged[0]["value"]), ("SERIES-2", "2"))
+        kept = Stock.objects.get(product=self.product, store=self.kirova, onec_series_id="SERIES-2")
+        self.assertEqual((kept.quantity, kept.reserved_quantity), (1, 1))
+        one = plan_catalog_import_from_xml_strings(
+            FOLDERS,
+            _xml(_row("N-MOVE", 1, sklad="Кирова", sklad_id=KIROVA, series="SERIES-2", series_id="SERIES-2")),
+            mode=ImportMode.APPLY,
+        )
+        self.assertTrue(one.apply_allowed, one.apply_blockers)
 
     def test_series_absent_from_file_is_not_zeroed(self):
         self._stock(self.beslan, "SERIES-001", 1)

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
@@ -19,7 +20,9 @@ from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
 from apps.stores.ledger import record_stock_movement
-from apps.stores.models import Stock, StockMovement
+from apps.stores.models import SERIES_MAX_QUANTITY, Stock, StockMovement
+
+logger = logging.getLogger(__name__)
 
 _BATCH_IN_CHUNK = 900
 
@@ -260,6 +263,8 @@ def apply_quantity_correction(
         locked.reserved_quantity = max(0, int(new_reserved))
     if locked.reserved_quantity > locked.quantity:
         raise ValueError("reserved_quantity cannot exceed quantity")
+    if (locked.onec_series_id or "").strip() and locked.quantity > SERIES_MAX_QUANTITY:
+        raise ValueError(f"series quantity cannot exceed {SERIES_MAX_QUANTITY}")
     locked.updated_at = timezone.now()
     locked.save(update_fields=["quantity", "reserved_quantity", "updated_at"])
     record_stock_movement(
@@ -293,7 +298,13 @@ def restock_at_store(
     reason: str = "",
     source: str = "stock_ops.restock_at_store",
 ) -> bool:
-    """Увеличение доступного quantity после приёмки возврата (sellable only)."""
+    """
+    Увеличение доступного quantity после приёмки возврата (sellable only).
+
+    Серия возвращается только на пустую строку и только одной единицей: серия, уже
+    числящаяся на складе (например, снимок 1С учёл возврат раньше события), не
+    удваивается — возврат пропускается с предупреждением в логе (False).
+    """
     amount = int(amount)
     if amount < 1:
         return False
@@ -303,6 +314,26 @@ def restock_at_store(
     series = (series_id or "").strip()
     qs = Stock.objects.select_for_update().filter(product_id=product_id, store_id=store_id, onec_series_id=series)
     stock = qs.first()
+    if series:
+        if stock is not None and int(stock.quantity) >= SERIES_MAX_QUANTITY:
+            logger.warning(
+                "restock result=series_already_in_stock product=%s store=%s series=%s key=%s",
+                product_id,
+                store_id,
+                series,
+                key,
+            )
+            return False
+        if amount > SERIES_MAX_QUANTITY:
+            logger.warning(
+                "restock result=series_amount_capped product=%s store=%s series=%s amount=%s key=%s",
+                product_id,
+                store_id,
+                series,
+                amount,
+                key,
+            )
+            amount = SERIES_MAX_QUANTITY
     qty_before = int(stock.quantity) if stock else 0
     res_before = int(stock.reserved_quantity) if stock else 0
     if stock is None:
@@ -455,6 +486,27 @@ def deducted_since(as_of, keys: Iterable[tuple[str, str, str]]) -> dict[tuple[st
     return out
 
 
+def _snapshot_quantity(quantity: int, net_deducted: int, product_id, store_id, series_id: str) -> int:
+    """
+    Физический остаток из снимка 1С с учётом движений Ringoo после выгрузки.
+
+    reserved_quantity здесь не участвует: доступно = quantity - reserved считается
+    отдельно, резерв из остатка 1С не вычитается. Серия не превышает одну единицу:
+    возврат, который 1С уже учла, второй раз её не добавляет.
+    """
+    qty = max(0, int(quantity) - int(net_deducted))
+    if series_id and qty > SERIES_MAX_QUANTITY:
+        logger.warning(
+            "onec_stock result=series_quantity_capped product=%s store=%s series=%s quantity=%s",
+            product_id,
+            store_id,
+            series_id,
+            qty,
+        )
+        return SERIES_MAX_QUANTITY
+    return qty
+
+
 @transaction.atomic
 def apply_onec_stock_upsert(
     *,
@@ -513,7 +565,7 @@ def apply_onec_stock_upsert(
         store_id=store_id,
         onec_series_id=series_id,
         defaults={
-            "quantity": max(0, int(quantity) - pending),
+            "quantity": _snapshot_quantity(quantity, pending, product_id, store_id, series_id),
             "onec_series_name": (series_name or "")[:255],
         },
     )
@@ -646,7 +698,7 @@ def apply_onec_stock_upserts_batch(
 
     for key, raw, series_id, series_name, qty in pending:
         map_key = (str(raw.product_id), str(raw.store_id), series_id)
-        qty = max(0, qty - deducted.get(map_key, 0))
+        qty = _snapshot_quantity(qty, deducted.get(map_key, 0), raw.product_id, raw.store_id, series_id)
         existing = existing_map.get(map_key)
         if existing is None:
             qty_before = 0

@@ -196,7 +196,7 @@ class MissingCategoryStockSkipTests(TestCase):
                 _row(
                     "00-00030516",
                     "100",
-                    2,
+                    1,
                     name="Акционный товар",
                     parent="00-00010097",
                     series="S2",

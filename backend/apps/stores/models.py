@@ -5,12 +5,16 @@
 
 import uuid
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F
 from django.utils import timezone
 
 from .utils import generate_unique_manager_slug, generate_unique_store_slug
 from .working_hours import daily_working_hours
+
+# Серия (onec_series_id) — одна физическая единица товара на складе.
+SERIES_MAX_QUANTITY = 1
 
 
 def _invalidate_catalog_availability(reason: str) -> None:
@@ -289,6 +293,13 @@ class Stock(models.Model):
 
     def __str__(self):
         return f"{self.product} — {self.store}: {self.available_quantity}"
+
+    def clean(self):
+        super().clean()
+        if (self.onec_series_id or "").strip() and int(self.quantity or 0) > SERIES_MAX_QUANTITY:
+            raise ValidationError(
+                {"quantity": f"Серия — одна единица: количество не может быть больше {SERIES_MAX_QUANTITY}."}
+            )
 
     @property
     def available_quantity(self):

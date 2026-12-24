@@ -177,6 +177,104 @@ class ReturnFlowTests(TestCase):
         )
         self.assertTrue(StockMovement.objects.filter(operation=StockMovement.OP_RESTOCK, success=True).exists())
 
+    def _serial_return_in_inspection(self, series_id):
+        order = Order.objects.create(
+            user=self.user,
+            order_number=f"ORD-RET-{series_id}",
+            full_name="A",
+            phone="+79002223344",
+            delivery_type=Order.DELIVERY_PICKUP,
+            payment_type=Order.PAYMENT_ONLINE,
+            status=Order.STATUS_COMPLETED,
+            store=self.store,
+            total_amount=Decimal("1000.00"),
+        )
+        oi = OrderItem.objects.create(
+            order=order,
+            product=self.product,
+            product_title="Phone",
+            quantity=1,
+            price=Decimal("1000.00"),
+            item_total=Decimal("1000.00"),
+            onec_series_id=series_id,
+        )
+        rr = create_return_request(
+            order=order,
+            user=self.user,
+            ground=ReturnRequest.GROUND_QUALITY_OK,
+            demand=ReturnRequest.DEMAND_REFUND,
+            description="серия",
+            items=[{"order_item_id": oi.pk, "quantity": 1}],
+        )
+        for st in (
+            ReturnRequest.STATUS_UNDER_REVIEW,
+            ReturnRequest.STATUS_APPROVED,
+            ReturnRequest.STATUS_AWAITING_SHIPMENT,
+            ReturnRequest.STATUS_IN_TRANSIT,
+            ReturnRequest.STATUS_RECEIVED,
+            ReturnRequest.STATUS_INSPECTION,
+        ):
+            transition_return(rr, st, actor=self.admin)
+            rr.refresh_from_db()
+        return rr
+
+    def _inspect_sellable(self, rr):
+        item = rr.items.get()
+        return inspect_and_maybe_restock(
+            rr,
+            item_updates=[
+                {"return_item_id": item.pk, "condition": ReturnItem.CONDITION_SELLABLE, "restock_qty": 1}
+            ],
+            actor=self.admin,
+            store_id=self.store.pk,
+        )
+
+    def _series_row(self, series_id):
+        return Stock.objects.get(product=self.product, store=self.store, onec_series_id=series_id)
+
+    def test_serial_restock_adds_series_and_counts_it(self):
+        Stock.objects.create(product=self.product, store=self.store, quantity=0, onec_series_id="SER-OK")
+        rr = self._serial_return_in_inspection("SER-OK")
+        rr = self._inspect_sellable(rr)
+        self.assertEqual(self._series_row("SER-OK").quantity, 1)
+        self.assertEqual(rr.items.get().restocked_quantity, 1)
+        self.assertEqual(rr.items.get().restock_store_id, self.store.pk)
+        self.assertEqual(ReturnRequest.objects.get(pk=rr.pk).status, ReturnRequest.STATUS_RESTOCKED)
+
+    def test_serial_restock_skipped_when_series_already_in_stock(self):
+        Stock.objects.create(product=self.product, store=self.store, quantity=1, onec_series_id="SER-DUP")
+        rr = self._serial_return_in_inspection("SER-DUP")
+        with self.assertLogs("apps.stores.stock_ops", level="WARNING") as logs:
+            rr = self._inspect_sellable(rr)
+        self.assertIn("series_already_in_stock", "".join(logs.output))
+        self.assertEqual(self._series_row("SER-DUP").quantity, 1)
+        item = rr.items.get()
+        self.assertEqual(item.restocked_quantity, 0)
+        self.assertIsNone(item.restock_store_id)
+        self.assertEqual(item.condition, ReturnItem.CONDITION_SELLABLE)
+        self.assertEqual(ReturnRequest.objects.get(pk=rr.pk).status, ReturnRequest.STATUS_INSPECTION)
+        self.assertFalse(StockMovement.objects.filter(operation=StockMovement.OP_RESTOCK).exists())
+
+    def test_serial_restock_repeated_after_skip_and_after_success(self):
+        Stock.objects.create(product=self.product, store=self.store, quantity=1, onec_series_id="SER-RE")
+        rr = self._serial_return_in_inspection("SER-RE")
+        with self.assertLogs("apps.stores.stock_ops", level="WARNING"):
+            rr = self._inspect_sellable(rr)
+        self.assertEqual(rr.items.get().restocked_quantity, 0)
+        # Серия ушла со склада (продажа/снимок 1С) — повторная обработка возвращает её один раз.
+        Stock.objects.filter(product=self.product, store=self.store, onec_series_id="SER-RE").update(quantity=0)
+        rr = self._inspect_sellable(rr)
+        self.assertEqual(self._series_row("SER-RE").quantity, 1)
+        self.assertEqual(rr.items.get().restocked_quantity, 1)
+        self.assertEqual(ReturnRequest.objects.get(pk=rr.pk).status, ReturnRequest.STATUS_RESTOCKED)
+        with self.assertRaises(ValueError):
+            self._inspect_sellable(ReturnRequest.objects.get(pk=rr.pk))
+        self.assertEqual(self._series_row("SER-RE").quantity, 1)
+        self.assertEqual(rr.items.get().restocked_quantity, 1)
+        self.assertEqual(
+            StockMovement.objects.filter(operation=StockMovement.OP_RESTOCK, onec_series_id="SER-RE").count(), 1
+        )
+
     @override_settings(RETURNS_ENABLED=True)
     def test_customer_api_create(self):
         client = APIClient()

@@ -141,16 +141,16 @@ class PresentOnlyMissingSeriesTests(TestCase):
         self.keep = Stock.objects.create(
             product=self.product,
             store=self.store,
-            quantity=2,
-            reserved_quantity=1,
+            quantity=0,
+            reserved_quantity=0,
             onec_series_id="ser-keep",
             onec_series_name="K",
         )
         self.gone = Stock.objects.create(
             product=self.product,
             store=self.store,
-            quantity=5,
-            reserved_quantity=2,
+            quantity=1,
+            reserved_quantity=1,
             onec_series_id="ser-gone",
             onec_series_name="G",
         )
@@ -158,17 +158,17 @@ class PresentOnlyMissingSeriesTests(TestCase):
     def test_missing_series_preserved(self):
         plan = plan_catalog_import_from_xml_strings(
             FOLDERS,
-            _xml(_row("N-SER", "100", 8, series="K", series_id="ser-keep")),
+            _xml(_row("N-SER", "100", 1, series="K", series_id="ser-keep")),
             mode=ImportMode.APPLY,
         )
         self.assertEqual(plan.stocks_to_zero, [])
         persist_and_apply_for_tests(plan)
         self.keep.refresh_from_db()
         self.gone.refresh_from_db()
-        self.assertEqual(self.keep.quantity, 8)
-        self.assertEqual(self.keep.reserved_quantity, 1)
-        self.assertEqual(self.gone.quantity, 5)
-        self.assertEqual(self.gone.reserved_quantity, 2)
+        self.assertEqual(self.keep.quantity, 1)
+        self.assertEqual(self.keep.reserved_quantity, 0)
+        self.assertEqual(self.gone.quantity, 1)
+        self.assertEqual(self.gone.reserved_quantity, 1)
 
 
 class FullSnapshotZeroPlanTests(TestCase):
@@ -391,8 +391,8 @@ class PresentOnlyRegressionTests(TestCase):
         plan = plan_catalog_import_from_xml_strings(
             FOLDERS,
             _xml(
-                _row("N-NEW", "12.50", 2, name="NewPhone", series="A", series_id="s-a"),
-                _row("N-NEW", "12.50", 4, name="NewPhone", series="B", series_id="s-b"),
+                _row("N-NEW", "12.50", 1, name="NewPhone", series="A", series_id="s-a"),
+                _row("N-NEW", "12.50", 1, name="NewPhone", series="B", series_id="s-b"),
             ),
             mode=ImportMode.APPLY,
         )
@@ -408,7 +408,7 @@ class PresentOnlyRegressionTests(TestCase):
         Stock.objects.create(
             product=product,
             store=self.store,
-            quantity=9,
+            quantity=1,
             reserved_quantity=1,
             onec_series_id="s-orphan",
             onec_series_name="O",
@@ -416,7 +416,7 @@ class PresentOnlyRegressionTests(TestCase):
         plan2 = plan_catalog_import_from_xml_strings(
             FOLDERS,
             _xml(
-                _row("N-NEW", "15.00", 5, name="NewPhone2", series="A", series_id="s-a"),
+                _row("N-NEW", "15.00", 0, name="NewPhone2", series="A", series_id="s-a"),
             ),
             mode=ImportMode.APPLY,
         )
@@ -429,9 +429,9 @@ class PresentOnlyRegressionTests(TestCase):
         so = Stock.objects.get(
             product=product, store=self.store, onec_series_id="s-orphan"
         )
-        self.assertEqual(sa.quantity, 5)
-        self.assertEqual(sb.quantity, 4)
-        self.assertEqual(so.quantity, 9)
+        self.assertEqual(sa.quantity, 0)
+        self.assertEqual(sb.quantity, 1)
+        self.assertEqual(so.quantity, 1)
         self.assertEqual(so.reserved_quantity, 1)
 
 
