@@ -841,6 +841,43 @@ def deduct_order_items_at_source(order, *, reason: str = "order_completed_deduct
             )
 
 
+def restock_order_items_at_source(order, *, reason: str = "completed_order_cancel_restock") -> None:
+    """
+    Отмена выданного заказа: вернуть на склад то, что фактически списала выдача.
+
+    Склад, серия и количество берутся из успешного списания позиции
+    (deduct:order:{order}:item:{item}), а не из заказа: без списания возвращать нечего,
+    при нехватке на выдаче возвращается только реально снятое. Резерв не создаётся.
+    Ключ restock:order:{order}:item:{item} — один возврат за жизнь позиции.
+    """
+    from apps.stores import stock_ops
+    from apps.stores.models import StockMovement
+
+    for item in _items_in_lock_order(order):
+        deduction = StockMovement.objects.filter(
+            idempotency_key=f"deduct:order:{order.pk}:item:{item.pk}",
+            operation=StockMovement.OP_DEDUCTION,
+            success=True,
+        ).first()
+        if deduction is None:
+            logger.warning("restock result=no_deduction order=%s item=%s", order.order_number, item.pk)
+            continue
+        taken = int(deduction.stock_quantity_before or 0) - int(deduction.stock_quantity_after or 0)
+        if taken < 1:
+            continue
+        stock_ops.restock_at_store(
+            deduction.product_id,
+            deduction.store_id,
+            taken,
+            series_id=deduction.onec_series_id or "",
+            idempotency_key=f"{stock_ops.ORDER_RESTOCK_KEY_PREFIX}{order.pk}:item:{item.pk}",
+            order_id=order.pk,
+            order_item_id=item.pk,
+            reason=(reason or "completed_order_cancel_restock")[:255],
+            source="restock_order_items_at_source",
+        )
+
+
 def _link_legacy_checkout_reserve(order, item, store_id) -> None:
     """
     Заказы до привязки резервов: найти резерв оформления этой позиции по точному

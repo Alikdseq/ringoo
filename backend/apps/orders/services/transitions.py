@@ -63,6 +63,7 @@ def transition_order_status(
     allow_paid_cancel: bool = False,
     allow_system_override: bool = False,
     skip_onec_cancel: bool = False,
+    allow_completed_cancel: bool = False,
 ) -> Order:
     """
     Идемпотентно при том же целевом состоянии.
@@ -70,6 +71,8 @@ def transition_order_status(
     closed+completed → release резерва и списание quantity на складе-источнике
     каждой позиции (снимок 1С это списание учитывает, см. stock_ops.deducted_since).
     skip_onec_cancel=True — отмена пришла из 1С (не слать cancel обратно).
+    allow_completed_cancel=True (только вместе со skip_onec_cancel) — отмена из 1С
+    уже выданного заказа: списанный при выдаче товар возвращается на склад-источник.
     """
     new_status, closure_result = _normalize_target(new_status, closure_result)
 
@@ -144,6 +147,25 @@ def transition_order_status(
             "Отмена заказа ожидает подтверждения 1С — смена статуса недоступна",
             code="cancel_pending",
         )
+
+    if (
+        allow_completed_cancel
+        and skip_onec_cancel
+        and locked.is_fulfilled()
+        and new_status == Order.STATUS_CLOSED
+        and closure_result == Order.CLOSURE_CANCELLED
+    ):
+        from apps.orders.services import cancel_order_and_release_stock
+        from integrations.onec.orders import restock_order_items_at_source
+
+        cancelled = cancel_order_and_release_stock(
+            locked,
+            reason=reason or "completed_order_cancel",
+            allow_paid=True,
+            skip_onec_cancel=True,
+        )
+        restock_order_items_at_source(cancelled, reason=reason or "completed_order_cancel_restock")
+        return cancelled
 
     if current == Order.STATUS_CLOSED and not allow_system_override:
         raise OrderTransitionError(

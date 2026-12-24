@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
 
 from django.db import transaction
-from django.db.models import F, Sum, Value
+from django.db.models import F, Q, Sum, Value
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
@@ -415,12 +415,18 @@ def deduct_at_store(
     return take == amount
 
 
+ORDER_RESTOCK_KEY_PREFIX = "restock:order:"
+
+
 def deducted_since(as_of, keys: Iterable[tuple[str, str, str]]) -> dict[tuple[str, str, str], int]:
     """
-    Списания Ringoo, сделанные не раньше момента выгрузки снимка 1С (as_of).
+    Нетто-списание Ringoo после момента выгрузки снимка 1С (as_of): списания при выдаче
+    минус возвраты при отмене выданного заказа (ключ ORDER_RESTOCK_KEY_PREFIX).
 
-    1С проводит продажу до отправки closed+completed, поэтому списание, сделанное до
-    начала выгрузки, в снимке уже учтено, а более позднее — ещё нет и вычитается.
+    1С проводит продажу до отправки closed+completed и возврат до отправки cancelled,
+    поэтому движение до начала выгрузки в снимке уже учтено, а более позднее — ещё нет:
+    списание вычитается из остатка 1С, возврат прибавляется (значение может быть < 0).
+    Возвраты модуля возвратов не учитываются — их снимок перезаписывает, как и раньше.
     Ключ — (product_id, store_id, series_id) строками. Без as_of — пустой результат.
     """
     wanted = {(str(p), str(s), (ser or "").strip()) for p, s, ser in keys}
@@ -431,15 +437,21 @@ def deducted_since(as_of, keys: Iterable[tuple[str, str, str]]) -> dict[tuple[st
     out: dict[tuple[str, str, str], int] = {}
     for p_chunk in _chunked(sorted(product_ids), _BATCH_IN_CHUNK):
         rows = StockMovement.objects.filter(
-            operation=StockMovement.OP_DEDUCTION,
+            Q(operation=StockMovement.OP_DEDUCTION)
+            | Q(
+                operation=StockMovement.OP_RESTOCK,
+                success=True,
+                idempotency_key__startswith=ORDER_RESTOCK_KEY_PREFIX,
+            ),
             created_at__gte=as_of,
             product_id__in=list(p_chunk),
             store_id__in=list(store_ids),
-        ).values_list("product_id", "store_id", "onec_series_id", "quantity")
-        for product_id, store_id, series_id, qty in rows:
+        ).values_list("operation", "product_id", "store_id", "onec_series_id", "quantity")
+        for operation, product_id, store_id, series_id, qty in rows:
             key = (str(product_id), str(store_id), (series_id or "").strip())
             if key in wanted:
-                out[key] = out.get(key, 0) + int(qty)
+                sign = -1 if operation == StockMovement.OP_RESTOCK else 1
+                out[key] = out.get(key, 0) + sign * int(qty)
     return out
 
 
@@ -462,7 +474,7 @@ def apply_onec_stock_upsert(
     Идемпотентность привязана к запуску импорта (run_id / явный ключ), а не к qty.
     reserved_quantity не перезаписывается.
     snapshot_as_of — момент выгрузки снимка: списания Ringoo после него вычитаются
-    из абсолютного остатка 1С (см. deducted_since).
+    из абсолютного остатка 1С, возвраты отменённых выдач прибавляются (см. deducted_since).
     Возвращает (stock_row, applied): applied=False если успешный ключ уже был.
     """
     series_id = (series_id or "").strip()
@@ -557,7 +569,8 @@ def apply_onec_stock_upserts_batch(
     - reserved_quantity не перезаписывается;
     - StockMovement на каждую applied-позицию;
     - семантику ONEC-024 (failed prior → retry);
-    - списания Ringoo после snapshot_as_of вычитаются из остатка 1С.
+    - списания Ringoo после snapshot_as_of вычитаются из остатка 1С, возвраты отменённых
+      выдач прибавляются.
 
     Не дробит внешнюю транзакцию apply_catalog_import (ONEC-014):
     при вызове из уже atomic-блока создаётся savepoint.

@@ -448,12 +448,8 @@ class OneCStatusContractTests(_InboundBase):
         self.order.refresh_from_db()
         self.assertTrue(self.order.is_cancelled())
 
-    def test_closed_result_cannot_change(self):
-        self._set(status=Order.STATUS_CLOSED, closure_result=Order.CLOSURE_COMPLETED)
-        r = self._post("e-done-then-cancel", "closed", "cancelled")
-        self.assertEqual(r.status_code, 409)
-        self.assertEqual(r.data["error"], "order_closed")
-        self._set(closure_result=Order.CLOSURE_CANCELLED)
+    def test_cancelled_order_cannot_become_completed(self):
+        self._set(status=Order.STATUS_CLOSED, closure_result=Order.CLOSURE_CANCELLED)
         r = self._post("e-cancel-then-done", "closed", "completed")
         self.assertEqual(r.status_code, 409)
         self.order.refresh_from_db()

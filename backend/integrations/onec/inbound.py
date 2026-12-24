@@ -209,6 +209,8 @@ def _apply_fulfillment(order: Order, data: dict[str, Any]) -> Order:
             # Отмена из 1С обязательна и для оплаченного заказа; возврат денег — вне Ringoo.
             allow_paid_cancel=True,
             skip_onec_cancel=True,
+            # Отказ после выдачи: товар возвращается на склад-источник позиции.
+            allow_completed_cancel=True,
         )
     except OrderTransitionError as exc:
         http = 409 if exc.code in ("invalid_transition", "order_closed") else 400

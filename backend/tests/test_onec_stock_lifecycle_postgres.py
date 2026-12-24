@@ -122,6 +122,28 @@ class StockLifecyclePostgresTests(TransactionTestCase):
             StockMovement.objects.filter(operation=StockMovement.OP_DEDUCTION, order=order).count(), 1
         )
 
+    def test_parallel_cancel_of_completed_order_restocks_once(self):
+        from integrations.onec.inbound import process_inbound_order_event
+
+        order = self._order(qty=2)
+        self._complete(order.pk)()
+        self.assertEqual(self._row(), (3, 0))
+
+        def cancel(event_id):
+            def run():
+                process_inbound_order_event(
+                    {"order_number": order.order_number, "status": "closed", "result": "cancelled", "event_id": event_id}
+                )
+
+            return run
+
+        errors = _run_threads(*(cancel(f"pg-cancel-{i}") for i in range(4)), cancel("pg-cancel-0"))
+        self.assertEqual(errors, [])
+        self.assertEqual(self._row(), (5, 0))
+        self.assertEqual(StockMovement.objects.filter(operation=StockMovement.OP_RESTOCK, order=order).count(), 1)
+        order.refresh_from_db()
+        self.assertTrue(order.is_cancelled())
+
     def test_snapshot_waiting_for_completion_subtracts_it(self):
         """Выдача держит строку; снимок (до продажи) ждёт и вычитает свежее списание."""
         order = self._order()

@@ -23,7 +23,7 @@ from rest_framework.test import APIClient
 from apps.bonus.models import BonusTransaction
 from apps.orders.models import OneCInboundEvent, Order, OrderItem
 from apps.orders.services import cancel_order_and_release_stock
-from apps.orders.services.transitions import transition_order_status
+from apps.orders.services.transitions import OrderTransitionError, transition_order_status
 from apps.payments.models import Payment, PaymentRefund
 from apps.payments.services import apply_late_payment_policy
 from apps.products.models import Category, Product
@@ -438,6 +438,163 @@ class CancelTests(_Lifecycle):
         self.assertEqual(order.items.get().source_store_id, self.b.pk)
 
 
+class CompletedOrderCancelTests(_Lifecycle):
+    """closed+cancelled после closed+completed: списанное при выдаче возвращается на склад-источник."""
+
+    def _completed(self, lines=None, **kw):
+        order = self._order(lines or [(self.p1, self.a, 1), (self.p2, self.b, 2), (self.p3, self.c, 1)], **kw)
+        self.assertEqual(self._post(order, f"done-{order.pk}", "ready").status_code, 200)
+        self.assertEqual(self._post(order, f"done-{order.pk}-c", "closed", "completed").status_code, 200)
+        return order
+
+    def _restocks(self, order):
+        return StockMovement.objects.filter(operation=StockMovement.OP_RESTOCK, order=order)
+
+    def test_cancel_after_completion_returns_stock_example(self):
+        Stock.objects.filter(product=self.p2, store=self.b).update(quantity=10)
+        order = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        self.assertEqual(self._qr(self.p2, self.b), (10, 1))
+        self.assertEqual(self._post(order, "ex-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (9, 0))
+        r = self._post(order, "ex-cancel", "closed", "cancelled")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual((r.data["order_status"], r.data["closure_result"]), ("closed", "cancelled"))
+        self.assertEqual(self._qr(self.p2, self.b), (10, 0))
+        order.refresh_from_db()
+        self.assertTrue(order.is_cancelled())
+
+    def test_each_item_returns_to_its_source_store_and_history_is_kept(self):
+        order = self._completed()
+        before_other = {
+            (p, s): self._qr(p, s)
+            for p in (self.p1, self.p2, self.p3)
+            for s in (self.a, self.b, self.c)
+            if (p, s) not in ((self.p1, self.a), (self.p2, self.b), (self.p3, self.c))
+        }
+        refund, money = _no_refund()
+        with refund as yk_refund, money as money_refund:
+            self.assertEqual(self._post(order, "mc-cancel", "closed", "cancelled").status_code, 200)
+        for product, store in ((self.p1, self.a), (self.p2, self.b), (self.p3, self.c)):
+            self.assertEqual(self._qr(product, store), (5, 0))
+        self.assertEqual({k: self._qr(*k) for k in before_other}, before_other)
+        self.assertEqual(
+            {(m.order_item.product_id, m.store_id, m.quantity) for m in self._restocks(order).select_related("order_item")},
+            {(self.p1.pk, self.a.pk, 1), (self.p2.pk, self.b.pk, 2), (self.p3.pk, self.c.pk, 1)},
+        )
+        self.assertEqual(self._deductions(order).filter(success=True).count(), 3)
+        for item in order.items.all():
+            self.assertIn(item.source_store_id, (self.a.pk, self.b.pk, self.c.pk))
+        yk_refund.assert_not_called()
+        money_refund.assert_not_called()
+
+    def test_repeated_cancel_events_do_not_restock_twice(self):
+        order = self._completed()
+        self.assertEqual(self._post(order, "rp-cancel", "closed", "cancelled").status_code, 200)
+        stock, movements = self._all_stock(), StockMovement.objects.count()
+        dup = self._post(order, "rp-cancel", "closed", "cancelled")
+        self.assertIs(dup.data["duplicate"], True)
+        again = self._post(order, "rp-cancel-2", "closed", "cancelled")
+        self.assertEqual(again.status_code, 200, again.data)
+        self.assertIs(again.data["duplicate"], False)
+        conflict = self._post(order, "rp-cancel", "closed", "completed")
+        self.assertEqual((conflict.status_code, conflict.data["error"]), (409, "event_id_conflict"))
+        self.assertEqual(self._all_stock(), stock)
+        self.assertEqual(StockMovement.objects.count(), movements)
+        self.assertEqual(self._restocks(order).count(), 3)
+
+    def test_completion_after_cancel_of_completed_order_is_rejected(self):
+        order = self._completed()
+        self.assertEqual(self._post(order, "cc-cancel", "closed", "cancelled").status_code, 200)
+        stock = self._all_stock()
+        r = self._post(order, "cc-done-again", "closed", "completed")
+        self.assertEqual((r.status_code, r.data["error"]), (409, "order_closed"))
+        self.assertEqual(self._all_stock(), stock)
+
+    def test_other_order_reserve_untouched(self):
+        order = self._completed([(self.p2, self.b, 1)])
+        other = self._order([(self.p2, self.b, 1)])
+        self.assertEqual(self._qr(self.p2, self.b), (4, 1))
+        self.assertEqual(self._post(order, "oo-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 1))
+        self.assertEqual(order_reserve_problems(other), [])
+
+    def test_restock_failure_rolls_back_everything_and_retry_restocks_once(self):
+        order = self._completed()
+        stock, movements = self._all_stock(), StockMovement.objects.count()
+        real = stock_ops.restock_at_store
+        calls = {"n": 0}
+
+        def failing(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("restock failed")
+            return real(*args, **kwargs)
+
+        with mock.patch("apps.stores.stock_ops.restock_at_store", side_effect=failing):
+            r = self._post(order, "rb-cancel", "closed", "cancelled")
+        self.assertEqual(r.status_code, 500)
+        order.refresh_from_db()
+        self.assertTrue(order.is_fulfilled())
+        self.assertEqual(self._all_stock(), stock)
+        self.assertEqual(StockMovement.objects.count(), movements)
+
+        self.assertEqual(self._post(order, "rb-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._restocks(order).count(), 3)
+        for product, store in ((self.p1, self.a), (self.p2, self.b), (self.p3, self.c)):
+            self.assertEqual(self._qr(product, store), (5, 0))
+
+    def test_restock_uses_actual_deduction_not_item_quantity(self):
+        order = self._order([(self.p2, self.b, 2)], status=Order.STATUS_READY)
+        Stock.objects.filter(product=self.p2, store=self.b).update(quantity=1)
+        self.assertEqual(self._post(order, "sh-done", "closed", "completed").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (0, 0))
+        self.assertEqual(self._post(order, "sh-cancel", "closed", "cancelled").status_code, 200)
+        self.assertEqual(self._qr(self.p2, self.b), (1, 0))
+        self.assertEqual(self._restocks(order).get().quantity, 1)
+
+    def test_completed_without_deduction_history_is_cancelled_without_restock(self):
+        order = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        Order.objects.filter(pk=order.pk).update(status=Order.STATUS_CLOSED, closure_result=Order.CLOSURE_COMPLETED)
+        with self.assertLogs("integrations.onec.orders", level="WARNING") as logs:
+            self.assertEqual(self._post(order, "nd-cancel", "closed", "cancelled").status_code, 200)
+        self.assertIn("no_deduction", "".join(logs.output))
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+        self.assertFalse(self._restocks(order).exists())
+
+    def test_paid_online_order_keeps_payment_without_refund(self):
+        order = self._completed(
+            [(self.p1, self.a, 1)], payment_type=Order.PAYMENT_ONLINE, payment_status=Order.PAYMENT_STATUS_PAID
+        )
+        payment = Payment.objects.create(
+            order=order,
+            provider=Payment.PROVIDER_YOOKASSA,
+            status=Payment.STATUS_PAID,
+            amount=order.total_amount,
+            amount_kopecks=int(order.total_amount * 100),
+            merchant_order_number="cc-yk-1",
+            yookassa_payment_id="cc-yk-1",
+        )
+        refund, money = _no_refund()
+        with refund as yk_refund, money as money_refund:
+            r = self._post(order, "pay-cancel", "closed", "cancelled")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["payment_status"], Order.PAYMENT_STATUS_PAID)
+        order.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual((order.payment_status, order.payment_type), (Order.PAYMENT_STATUS_PAID, Order.PAYMENT_ONLINE))
+        self.assertEqual(payment.status, Payment.STATUS_PAID)
+        self.assertFalse(PaymentRefund.objects.exists())
+        self.assertFalse(MoneyRefund.objects.exists())
+        yk_refund.assert_not_called()
+        money_refund.assert_not_called()
+
+    def test_admin_and_customer_paths_still_cannot_cancel_completed_order(self):
+        order = self._completed([(self.p1, self.a, 1)])
+        with self.assertRaises(OrderTransitionError):
+            transition_order_status(Order.objects.get(pk=order.pk), "cancelled", reason="admin_update")
+        self.assertFalse(self._restocks(order).exists())
+
+
 class OtherOrderReserveTests(_Lifecycle):
     def setUp(self):
         super().setUp()
@@ -586,6 +743,114 @@ class SnapshotReconciliationTests(_Lifecycle):
                 snapshot_as_of=deduction.created_at + timedelta(minutes=shift),
             )
             self.assertEqual(self._qr(self.p2, self.b), (expected, 0))
+
+    def _sold_and_returned(self):
+        """Выдача (списание в t0) и отказ от выданного заказа (возврат в t0 + 2 мин)."""
+        order = self._order([(self.p2, self.b, 1)], status=Order.STATUS_READY)
+        deduction = self._complete(order)
+        self.assertEqual(self._post(order, f"snap-cancel-{order.pk}", "closed", "cancelled").status_code, 200)
+        restock = StockMovement.objects.get(operation=StockMovement.OP_RESTOCK, order=order)
+        t0 = deduction.created_at
+        StockMovement.objects.filter(pk=restock.pk).update(created_at=t0 + timedelta(minutes=2))
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+        return t0
+
+    def test_snapshot_between_sale_and_return_adds_return_back(self):
+        t0 = self._sold_and_returned()
+        # 1С отдала остаток после продажи, но до возврата (4): возврат Ringoo не теряется.
+        self._batch(4, t0 + timedelta(minutes=1))
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+
+    def test_snapshot_before_sale_and_return_keeps_quantity(self):
+        t0 = self._sold_and_returned()
+        self._batch(5, t0 - timedelta(minutes=1))
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+
+    def test_snapshot_after_sale_and_return_is_taken_as_is(self):
+        t0 = self._sold_and_returned()
+        self._batch(5, t0 + timedelta(minutes=3))
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+
+    def test_single_upsert_adds_return_back(self):
+        t0 = self._sold_and_returned()
+        stock_ops.apply_onec_stock_upsert(
+            product_id=self.p2.pk,
+            store_id=self.b.pk,
+            series_id="",
+            series_name="",
+            quantity=4,
+            snapshot_as_of=t0 + timedelta(minutes=1),
+        )
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
+
+    def _movement(self, operation, key, qty, at, *, success=True, series=""):
+        m = StockMovement.objects.create(
+            operation=operation,
+            idempotency_key=key,
+            quantity=qty,
+            product=self.p2,
+            store=self.b,
+            onec_series_id=series,
+            success=success,
+        )
+        StockMovement.objects.filter(pk=m.pk).update(created_at=at)
+
+    def _net(self, as_of, series=""):
+        key = (str(self.p2.pk), str(self.b.pk), series)
+        return stock_ops.deducted_since(as_of, [key]).get(key, 0)
+
+    def test_net_of_several_deductions_and_returns(self):
+        as_of = timezone.now() - timedelta(minutes=10)
+        before, after = as_of - timedelta(minutes=1), as_of + timedelta(minutes=1)
+        D, R = StockMovement.OP_DEDUCTION, StockMovement.OP_RESTOCK
+        self._movement(D, "deduct:order:old:item:1", 5, before)
+        self._movement(R, "restock:order:old:item:1", 4, before)
+        self._movement(D, "deduct:order:n1:item:1", 2, after)
+        self._movement(D, "deduct:order:n2:item:1", 1, after)
+        self._movement(R, "restock:order:n1:item:1", 2, after)
+        self._movement(R, "return_restock:n9:1", 3, after)
+        self._movement(D, "deduct:order:s1:item:1", 7, after, series="S1")
+        self.assertEqual(self._net(as_of), 1)
+        self.assertEqual(self._net(as_of, "S1"), 7)
+        self._movement(R, "restock:order:n2:item:1", 1, after)
+        self._movement(R, "restock:order:n3:item:1", 2, after)
+        self.assertEqual(self._net(as_of), -2)
+
+    def test_negative_net_raises_zero_snapshot_in_batch_and_single_upsert(self):
+        as_of = timezone.now() - timedelta(minutes=10)
+        self._movement(StockMovement.OP_DEDUCTION, "deduct:order:z:item:1", 1, as_of - timedelta(minutes=1))
+        self._movement(StockMovement.OP_RESTOCK, "restock:order:z:item:1", 1, as_of + timedelta(minutes=1))
+        self.assertEqual(self._net(as_of), -1)
+        # 1С отдала 0 (товар продан, возврат ещё не проведён) — возврат Ringoo сохраняется.
+        self._batch(0, as_of)
+        self.assertEqual(self._qr(self.p2, self.b), (1, 0))
+        Stock.objects.filter(product=self.p2, store=self.b).update(quantity=5)
+        stock_ops.apply_onec_stock_upsert(
+            product_id=self.p2.pk, store_id=self.b.pk, series_id="", series_name="", quantity=0, snapshot_as_of=as_of
+        )
+        self.assertEqual(self._qr(self.p2, self.b), (1, 0))
+
+    def test_failed_return_is_not_counted(self):
+        as_of = timezone.now() - timedelta(minutes=10)
+        self._movement(StockMovement.OP_RESTOCK, "restock:order:f:item:1", 2, as_of + timedelta(minutes=1), success=False)
+        self.assertEqual(self._net(as_of), 0)
+        self._batch(3, as_of)
+        self.assertEqual(self._qr(self.p2, self.b), (3, 0))
+
+    def test_failed_deduction_still_counts_as_sale_in_onec(self):
+        """stock_row_missing: локально снимать было нечего, но продажа в 1С проведена."""
+        as_of = timezone.now() - timedelta(minutes=10)
+        self._movement(StockMovement.OP_DEDUCTION, "deduct:order:f:item:1", 1, as_of + timedelta(minutes=1), success=False)
+        self.assertEqual(self._net(as_of), 1)
+        self._batch(5, as_of)
+        self.assertEqual(self._qr(self.p2, self.b), (4, 0))
+
+    def test_returns_module_restock_is_still_overwritten_by_snapshot(self):
+        as_of = timezone.now() - timedelta(minutes=1)
+        stock_ops.restock_at_store(self.p2.pk, self.b.pk, 1, idempotency_key="return_restock:lc:1")
+        self.assertEqual(self._qr(self.p2, self.b), (6, 0))
+        self._batch(5, as_of)
+        self.assertEqual(self._qr(self.p2, self.b), (5, 0))
 
     def test_snapshot_keeps_open_order_reserve(self):
         order = self._order([(self.p2, self.b, 2)])
