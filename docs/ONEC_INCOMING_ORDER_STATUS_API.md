@@ -51,7 +51,7 @@ X-OneC-Token: <токен интеграции>
 
 | Поле | Правило |
 |---|---|
-| `order_number` | Строка, обязательна. `orderNumber` из исходного заказа Ringoo (`ORD-YYYYMMDD-` + 6 hex в нижнем регистре). Регистр сохранять. Не `orderId` и не номер документа 1С |
+| `order_number` | Строка, обязательна. `orderNumber` из исходного заказа Ringoo. Новые заказы: `YYYYMMDD-` и цифры, например `20261229-000123`. Старые заказы сохраняют прежний номер `ORD-YYYYMMDD-` + 6 hex. Регистр сохранять. Не `orderId` и не номер документа 1С |
 | `status` | Строка, обязательна: `processing`, `ready`, `closed`. `new`, `completed`, `cancelled` в `status` не принимаются |
 | `result` | Только с `closed`, обязателен: `completed` или `cancelled`. С другими статусами игнорируется |
 | `event_id` | Строка до 128 символов, обязательна. UUID на событие; при повторе тот же |
@@ -61,7 +61,7 @@ X-OneC-Token: <токен интеграции>
 Примеры:
 
 ```json
-{"order_number": "ORD-20261223-a1b2c3", "status": "processing", "event_id": "bc8d907a-8303-4ee6-963c-75e32217bca1"}
+{"order_number": "20261229-000123", "status": "processing", "event_id": "bc8d907a-8303-4ee6-963c-75e32217bca1"}
 {"order_number": "ORD-20261223-a1b2c3", "status": "ready", "event_id": "bc8d907a-8303-4ee6-963c-75e32217bca2"}
 {"order_number": "ORD-20261223-a1b2c3", "status": "closed", "result": "completed", "event_id": "bc8d907a-8303-4ee6-963c-75e32217bca3"}
 {"order_number": "ORD-20261223-d4e5f6", "status": "closed", "result": "cancelled", "event_id": "bc8d907a-8303-4ee6-963c-75e32217bca4"}
@@ -123,6 +123,8 @@ Ringoo по-прежнему не могут отменить оплаченны
 - Снимок остатков 1С абсолютный. При его применении из остатка 1С вычитаются только списания Ringoo, сделанные
   после начала выгрузки снимка (1С проводит продажу до отправки `completed`): проданный товар не появляется снова
   до следующего снимка и не списывается дважды.
+- Для оплаченного онлайн-заказа `closed` + `completed` создаёт операцию второго фискального чека
+  с зачётом предоплаты. `processing` и `ready` чек не создают. `ready` означает готовность, не выдачу.
 
 ### 5.4. Отказ от выданного заказа (`closed` + `cancelled` после `completed`)
 

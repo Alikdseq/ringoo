@@ -447,6 +447,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.payments.tasks.reconcile_open_payments_task",
         "schedule": 60.0 * 3,  # каждые 3 минуты — пропущенный callback
     },
+    "reconcile-settlement-receipts": {
+        "task": "apps.payments.tasks.reconcile_settlement_receipts_task",
+        "schedule": 60.0 * 3,
+    },
     "refresh-home-collections": {
         "task": "apps.products.tasks.refresh_home_collections_task",
         "schedule": 60.0 * 10,  # подборки главной (блок 11)
@@ -647,6 +651,17 @@ YOOKASSA_API_URL = (os.getenv("YOOKASSA_API_URL", "https://api.yookassa.ru/v3") 
 YOOKASSA_RETURN_URL = os.getenv("YOOKASSA_RETURN_URL", "").strip()
 YOOKASSA_WEBHOOK_URL = os.getenv("YOOKASSA_WEBHOOK_URL", "").strip()
 YOOKASSA_TIMEOUT = int(os.getenv("YOOKASSA_TIMEOUT", "30"))
+# Чеки от ЮKassa. Налоговые коды не имеют значений по умолчанию: без них платёж не создаётся.
+_yk_receipts = os.getenv("YOOKASSA_RECEIPTS_ENABLED", "1").strip().lower()
+YOOKASSA_RECEIPTS_ENABLED = _yk_receipts not in ("0", "false", "no", "off")
+YOOKASSA_RECEIPT_VAT_CODE = os.getenv("YOOKASSA_RECEIPT_VAT_CODE", "").strip()
+YOOKASSA_RECEIPT_PAYMENT_MODE = os.getenv("YOOKASSA_RECEIPT_PAYMENT_MODE", "").strip()
+YOOKASSA_RECEIPT_PAYMENT_SUBJECT = os.getenv("YOOKASSA_RECEIPT_PAYMENT_SUBJECT", "").strip()
+YOOKASSA_RECEIPT_MEASURE = os.getenv("YOOKASSA_RECEIPT_MEASURE", "piece").strip() or "piece"
+YOOKASSA_RECEIPT_TAX_SYSTEM_CODE = os.getenv("YOOKASSA_RECEIPT_TAX_SYSTEM_CODE", "").strip()
+# Код НДС чека полного расчёта. Пусто — второй чек не отправляется, значение не угадывается.
+YOOKASSA_RECEIPT_SETTLEMENT_VAT_CODE = os.getenv("YOOKASSA_RECEIPT_SETTLEMENT_VAT_CODE", "").strip()
+YOOKASSA_SETTLEMENT_MAX_ATTEMPTS = int(os.getenv("YOOKASSA_SETTLEMENT_MAX_ATTEMPTS", "8"))
 
 # Redis Cache Configuration (задача 2.5.1)
 CACHE_TIMEOUT_PRODUCTS_LIST = 60  # список товаров; сигналы инвалидируют при сохранении в админке

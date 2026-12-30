@@ -294,6 +294,11 @@ class OrderCreateSerializer(serializers.Serializer):
 
         # Банковский перевод оставлен в модели для истории заказов, но новые
         # заказы через API создавать нельзя (UI тоже скрывает этот способ).
+        if payment_type == Order.PAYMENT_ONLINE and not str(attrs.get("email") or "").strip():
+            raise serializers.ValidationError(
+                {"email": "Для онлайн-оплаты укажите email: на него придёт чек."}
+            )
+
         if payment_type == Order.PAYMENT_BANK_TRANSFER:
             raise serializers.ValidationError(
                 {

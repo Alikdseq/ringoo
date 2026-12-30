@@ -77,7 +77,25 @@ export function orderStatusLabel(
   return ORDER_STATUS_LABELS[status] ?? status;
 }
 
-export function paymentStatusLabel(status: string | null | undefined): string {
+const PAY_ON_RECEIPT_TYPES = new Set(['cash', 'card_on_delivery', 'card_on_pickup']);
+
+export function paymentStatusLabel(
+  status: string | null | undefined,
+  opts?: {
+    paymentType?: string | null;
+    orderStatus?: string | null;
+    closureResult?: string | null;
+  }
+): string {
+  // 1С не присылает оплату на кассе: payment_status остаётся unpaid, выдача = оплата при получении.
+  if (
+    (!status || status === 'unpaid') &&
+    opts?.orderStatus === 'closed' &&
+    opts.closureResult === 'completed' &&
+    PAY_ON_RECEIPT_TYPES.has(opts.paymentType ?? '')
+  ) {
+    return 'Оплачено при получении';
+  }
   if (!status) return PAYMENT_STATUS_LABELS.unpaid;
   return PAYMENT_STATUS_LABELS[status] ?? status;
 }

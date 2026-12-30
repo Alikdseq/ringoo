@@ -757,6 +757,29 @@ def reconcile_open_payments(
             except PaymentError:
                 errors += 1
 
+    # Чек может остаться pending после succeeded. Повторный GET не меняет оплату и 1С.
+    receipt_cutoff = timezone.now() - timedelta(days=3)
+    receipt_qs = list(
+        Payment.objects.filter(
+            provider=Payment.PROVIDER_YOOKASSA,
+            status=Payment.STATUS_PAID,
+            created_at__gte=receipt_cutoff,
+        )
+        .exclude(yookassa_payment_id__isnull=True)
+        .exclude(yookassa_payment_id="")
+        .exclude(receipt_registration__in=("succeeded", "canceled"))
+        .order_by("created_at")[:limit]
+    )
+    if receipt_qs:
+        from .yookassa_service import sync_payment_from_yookassa
+
+        for payment in receipt_qs:
+            try:
+                sync_payment_from_yookassa(payment)
+                synced += 1
+            except PaymentError:
+                errors += 1
+
     return {
         "synced": synced,
         "became_paid_or_terminal": paid,

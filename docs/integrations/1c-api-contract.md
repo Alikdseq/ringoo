@@ -70,7 +70,7 @@
 ```json
 {
   "orderId": "<uuid заказа сайта>",
-  "orderNumber": "ORD-…",
+  "orderNumber": "20261229-000123",
   "orderDate": "2026-12-19T16:30:01+03:00",
   "warehouseId": "<uuid склада магазина выдачи>",
   "ClientId": "<partnerId>",

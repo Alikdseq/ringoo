@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 EXPIRE_LOCK_KEY = "payments:expire_unpaid_online_orders:lock"
 RECONCILE_LOCK_KEY = "payments:reconcile_open_payments:lock"
+SETTLEMENT_LOCK_KEY = "payments:reconcile_settlement_receipts:lock"
 
 
 def _ttl(name: str, default: int) -> int:

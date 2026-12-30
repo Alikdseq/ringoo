@@ -878,7 +878,7 @@ class OrderCreateSendMomentTests(TestCase):
             "from_cart": False,
             "full_name": "Тест Покупатель",
             "phone": "+79001234567",
-            "email": None,
+            "email": "buyer@example.com" if payment_type == "online" else None,
             "delivery_type": "pickup",
             "delivery_address": {},
             "store": str(self.store.id),

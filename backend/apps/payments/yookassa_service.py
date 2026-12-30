@@ -294,8 +294,33 @@ def initiate_yookassa_payment(
                 code="payment_session_active",
             )
 
-    order_ref = Order.objects.get(pk=order.pk)
+    order_ref = Order.objects.prefetch_related("items").get(pk=order.pk)
     return_url = _return_url(order_ref)
+
+    from apps.payments.yookassa_receipt import receipts_enabled
+
+    receipt = None
+    if receipts_enabled():
+        try:
+            receipt = _receipt_for_payment(payment, order_ref)
+        except PaymentError as exc:
+            logger.warning(
+                "receipt_rejected order_id=%s payment_id=%s code=%s",
+                order_ref.pk,
+                payment.pk,
+                exc.code,
+            )
+            raise
+    elif payment.receipt_snapshot:
+        logger.warning(
+            "receipt_rejected order_id=%s payment_id=%s code=receipt_disabled",
+            order_ref.pk,
+            payment.pk,
+        )
+        raise PaymentError(
+            "Онлайн-оплата временно недоступна.",
+            code="receipt_disabled",
+        )
 
     try:
         api = client or YooKassaClient()
@@ -324,6 +349,7 @@ def initiate_yookassa_payment(
             idempotence_key=str(payment.id),
             currency="RUB",
             capture=True,
+            receipt=receipt,
         )
     except YooKassaError as exc:
         with transaction.atomic():
@@ -387,6 +413,9 @@ def initiate_yookassa_payment(
         p.error_code = ""
         p.error_message = ""
         p.is_test = bool(result.get("test")) or p.is_test
+        registration = str(result.get("receipt_registration") or "").strip().lower()
+        if registration in ("pending", "succeeded", "canceled"):
+            p.receipt_registration = registration
         p.save(
             update_fields=[
                 "yookassa_payment_id",
@@ -396,6 +425,7 @@ def initiate_yookassa_payment(
                 "error_code",
                 "error_message",
                 "is_test",
+                "receipt_registration",
                 "updated_at",
             ]
         )
@@ -406,6 +436,24 @@ def initiate_yookassa_payment(
             yk_id,
         )
         return InitiateResult(payment=p, form_url=p.form_url, reused=False)
+
+
+def _receipt_for_payment(payment: Payment, order: Order) -> dict:
+    """Вернуть сохранённый чек или собрать и зафиксировать его до запроса в ЮKassa."""
+    from apps.payments.yookassa_receipt import build_payment_receipt, receipt_fingerprint
+
+    current = build_payment_receipt(order, payment.amount)
+    stored = payment.receipt_snapshot if isinstance(payment.receipt_snapshot, dict) else {}
+    if stored:
+        if receipt_fingerprint(stored) != receipt_fingerprint(current):
+            raise PaymentError(
+                "Состав заказа изменился. Создайте новый заказ для оплаты.",
+                code="receipt_snapshot_mismatch",
+            )
+        return stored
+    Payment.objects.filter(pk=payment.pk).update(receipt_snapshot=current)
+    payment.receipt_snapshot = current
+    return current
 
 
 def _amount_matches(local: Decimal, remote_value: str | None) -> bool:
@@ -479,10 +527,10 @@ def sync_payment_from_yookassa(
             )
             .get(pk=payment.pk)
         )
-        if locked.status == Payment.STATUS_PAID:
-            return Payment.objects.select_related("order").get(pk=locked.pk)
         if locked.status in (Payment.STATUS_REVERSED, Payment.STATUS_REFUNDED):
             return Payment.objects.select_related("order").get(pk=locked.pk)
+        # Оплаченный платёж всё равно сверяем: чек может зарегистрироваться позже.
+        # Повторная оплата и повторная отправка в 1С при этом не выполняются.
         yk_id = locked.yookassa_payment_id
         payment_pk = locked.pk
 
@@ -517,6 +565,30 @@ def sync_payment_from_yookassa(
     with transaction.atomic():
         locked = Payment.objects.select_for_update().select_related("order").get(pk=payment_pk)
         if locked.status == Payment.STATUS_PAID:
+            # Чек может зарегистрироваться позже оплаты. Статус платежа и 1С не трогаем.
+            registration = str(data.get("receipt_registration") or "").strip().lower()
+            if registration in ("pending", "succeeded", "canceled") and locked.receipt_registration != registration:
+                locked.receipt_registration = registration
+                locked.last_status_checked_at = timezone.now()
+                locked.save(update_fields=["receipt_registration", "last_status_checked_at", "updated_at"])
+                if registration == "canceled":
+                    logger.warning(
+                        "receipt_registration_canceled order_id=%s payment_id=%s",
+                        locked.order_id,
+                        locked.pk,
+                    )
+            if not locked.yookassa_receipt_id:
+                paid_pk = locked.pk
+
+                def _remember_existing():
+                    from apps.payments.settlement import remember_first_receipt_id
+
+                    try:
+                        remember_first_receipt_id(Payment.objects.get(pk=paid_pk), client=api)
+                    except Exception:
+                        logger.exception("first receipt id lookup failed payment=%s", paid_pk)
+
+                transaction.on_commit(_remember_existing)
             return locked
         if locked.status in (Payment.STATUS_REVERSED, Payment.STATUS_REFUNDED):
             return locked
@@ -527,6 +599,15 @@ def sync_payment_from_yookassa(
             locked.callback_received_at = timezone.now()
         if "test" in data:
             locked.is_test = bool(data.get("test"))
+        registration = str(data.get("receipt_registration") or "").strip().lower()
+        if registration in ("pending", "succeeded", "canceled"):
+            locked.receipt_registration = registration
+            if registration == "canceled":
+                logger.warning(
+                    "receipt_registration_canceled order_id=%s payment_id=%s",
+                    locked.order_id,
+                    locked.pk,
+                )
 
         order = Order.objects.select_for_update().get(pk=locked.order_id)
 
@@ -603,6 +684,18 @@ def sync_payment_from_yookassa(
                 order.pk,
                 locked.pk,
             )
+            payment_for_receipt = locked.pk
+
+            def _remember_receipt():
+                from apps.payments.models import Payment as PaymentModel
+                from apps.payments.settlement import remember_first_receipt_id
+
+                try:
+                    remember_first_receipt_id(PaymentModel.objects.get(pk=payment_for_receipt), client=api)
+                except Exception:
+                    logger.exception("first receipt id lookup failed payment=%s", payment_for_receipt)
+
+            transaction.on_commit(_remember_receipt)
 
             order_pk = order.pk
 

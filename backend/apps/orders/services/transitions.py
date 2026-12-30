@@ -135,6 +135,9 @@ def transition_order_status(
                         "catalog purchase analytics failed for order %s (idempotent)",
                         locked.pk,
                     )
+                from apps.payments.settlement import ensure_settlement_receipt_operation
+
+                ensure_settlement_receipt_operation(locked)
         return locked
 
     if (
@@ -236,6 +239,9 @@ def transition_order_status(
             record_purchase_events(locked)
         except Exception:
             logger.exception("catalog purchase analytics failed for order %s", locked.pk)
+        from apps.payments.settlement import ensure_settlement_receipt_operation
+
+        ensure_settlement_receipt_operation(locked)
 
     # Уведомление «готов к выдаче» — только после реального перехода в ready
     # и не раньше подтверждения прибытия (gate выше).

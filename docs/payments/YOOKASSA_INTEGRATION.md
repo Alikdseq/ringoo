@@ -35,6 +35,13 @@ Return page /orders/{id}/payment/return
 | `YOOKASSA_API_URL` | `https://api.yookassa.ru/v3` |
 | `YOOKASSA_RETURN_URL` | опционально; иначе `{FRONTEND_URL}/orders/{order_id}/payment/return` |
 | `YOOKASSA_WEBHOOK_URL` | справочно для ops (URL, который указывают в кабинете ЮKassa) |
+| `YOOKASSA_RECEIPTS_ENABLED` | `1` — в создание платежа передаётся `receipt` |
+| `YOOKASSA_RECEIPT_VAT_CODE` | код НДС 1–12; пусто — онлайн-оплата отклоняется. Для ставки 5% официальный код Чеков от ЮKassa — `7`. Код `9` — расчётная ставка 5/105, его нельзя подставлять вместо `7` |
+| `YOOKASSA_RECEIPT_PAYMENT_MODE` | для этого магазина только `full_prepayment`; пусто означает `full_prepayment` |
+| `YOOKASSA_RECEIPT_SETTLEMENT_VAT_CODE` | код НДС чека полного расчёта; пусто — второй чек не отправляется. Для ставки 5% — тот же код `7`, не `9` |
+| `YOOKASSA_RECEIPT_PAYMENT_SUBJECT` | признак предмета расчёта; пусто — онлайн-оплата отклоняется, значение не подставляется. Для немаркированного товара справочник Чеков от ЮKassa даёт `commodity` |
+| `YOOKASSA_RECEIPT_MEASURE` | мера количества, для штучных товаров `piece` |
+| `YOOKASSA_RECEIPT_TAX_SYSTEM_CODE` | необязательно, 1–6, только если требует касса магазина. В справочнике Чеков от ЮKassa этот параметр не перечислен; код `3` (УСН доходы минус расходы) описан в справочнике сторонней онлайн-кассы |
 | `NEXT_PUBLIC_ONLINE_PAYMENT_ENABLED` | UI-флаг витрины (`1` показать «Онлайн-оплата») |
 | `SBER_ECOM_ENABLED` | держать `false`, пока работает ЮKassa |
 
@@ -78,6 +85,31 @@ https://<ваш-публичный-хост>/api/v1/payments/yookassa/webhook/
 2. Запрашивает платёж у API ЮKassa
 3. Сверяет сумму, валюту `RUB`, metadata (`order_id`, `payment_id`)
 4. Идемпотентно ставит `paid` (unique constraint «один paid на заказ»)
+
+## Чеки от ЮKassa
+
+Услуга фискализации подключается в кабинете ЮKassa. Сайт передаёт объект `receipt` в том же `POST /v3/payments`.
+
+- Позиции берутся из снимка заказа: название, количество, цена на момент заказа.
+- Сумма чека = Σ(количество × цена единицы) и должна совпасть с суммой платежа.
+- Для доставки чека нужен email покупателя. SMS ЮKassa не отправляет.
+- Первый чек всегда `full_prepayment`: товар покупатель получает позже.
+- НДС не подставляется автоматически. Пока `YOOKASSA_RECEIPT_VAT_CODE` пуст, онлайн-оплата не создаётся.
+- Предмет расчёта берётся только из `YOOKASSA_RECEIPT_PAYMENT_SUBJECT`. Пустое значение блокирует первый чек. `commodity` не подставляется автоматически, пока бухгалтер не подтвердит код. Маркированные предметы без кода маркировки отклоняются.
+- Снимок чека хранится в `Payment.receipt_snapshot`. Повтор с тем же Idempotence-Key отправляет тот же состав.
+- `receipt_registration` (`pending` / `succeeded` / `canceled`) сохраняется отдельно от статуса оплаты. `succeeded` платежа не означает, что чек уже зарегистрирован.
+- `ready` второй чек не создаёт. После `closed` + `completed` создаётся `SettlementReceipt` и `POST /v3/receipts` с `payment_mode=full_payment` и `settlements.type=prepayment`. Новый платёж не создаётся.
+- Код НДС второго чека задаётся отдельно: `YOOKASSA_RECEIPT_SETTLEMENT_VAT_CODE`. Пустое значение второй чек не отправляет.
+- Полный возврат: ЮKassa сама формирует чек возврата по данным исходного платежа. Частичный возврат требует свой `receipt`; инициация возвратов в приложении выключена. Возвратный чек приложение само не имитирует.
+
+## Автоматические проверки
+
+- Первый чек, пустой НДС и пустой предмет расчёта: `backend/tests/test_yookassa_receipts.py`
+- Второй чек, идемпотентность, повтор после timeout и запрет повторного POST при `ambiguous`: `backend/tests/test_yookassa_settlement_receipts.py`
+- Сверка суммы, валюты, `payment_id` и metadata: `backend/tests/test_yookassa_payments.py`, `backend/tests/test_payment_security.py`
+- Celery: `reconcile_open_payments` и `reconcile_settlement_receipts` каждые 3 минуты
+
+Реальные платежи, чеки и возвраты этими тестами не создаются.
 
 ## Проверка статусов
 

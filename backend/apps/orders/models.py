@@ -6,18 +6,54 @@ import uuid
 from decimal import Decimal
 
 from django.conf import settings
-from django.db import models
+from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 
 
-def _generate_order_number():
-    """Уникальный номер заказа: ORD-YYYYMMDD-6hex."""
-    import random
+class OrderNumberCounter(models.Model):
+    """Счётчик номеров заказов за календарный день (Europe/Moscow)."""
 
-    from django.utils import timezone
+    date = models.CharField(max_length=8, unique=True, verbose_name="Дата YYYYMMDD")
+    last_value = models.PositiveIntegerField(default=0, verbose_name="Последний номер")
 
-    date_part = timezone.now().strftime("%Y%m%d")
-    suffix = f"{random.randint(0, 0xFFFFFF):06x}"
-    return f"ORD-{date_part}-{suffix}"
+    class Meta:
+        db_table = "orders_ordernumbercounter"
+        verbose_name = "Счётчик номеров заказов"
+        verbose_name_plural = "Счётчики номеров заказов"
+
+    def __str__(self):
+        return f"{self.date}: {self.last_value}"
+
+
+def allocate_order_number(*, at=None) -> str:
+    """
+    Следующий номер вида YYYYMMDD-000123.
+
+    Строка счётчика блокируется до конца транзакции, поэтому параллельные
+    создания не получают один и тот же номер. Старые номера ORD-… не трогаются.
+    """
+    moment = at or timezone.now()
+    date_part = timezone.localtime(moment).strftime("%Y%m%d")
+    with transaction.atomic():
+        counter = _lock_order_number_counter(date_part)
+        while True:
+            counter.last_value += 1
+            number = f"{date_part}-{counter.last_value:06d}"
+            if not Order.objects.filter(order_number=number).exists():
+                counter.save(update_fields=["last_value"])
+                return number
+
+
+def _lock_order_number_counter(date_part: str) -> OrderNumberCounter:
+    counter = OrderNumberCounter.objects.select_for_update().filter(date=date_part).first()
+    if counter is not None:
+        return counter
+    try:
+        with transaction.atomic():
+            OrderNumberCounter.objects.create(date=date_part, last_value=0)
+    except IntegrityError:
+        pass
+    return OrderNumberCounter.objects.select_for_update().get(date=date_part)
 
 
 class Order(models.Model):
@@ -408,10 +444,7 @@ class Order(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.order_number:
-            while True:
-                self.order_number = _generate_order_number()
-                if not Order.objects.filter(order_number=self.order_number).exists():
-                    break
+            self.order_number = allocate_order_number()
         super().save(*args, **kwargs)
 
 

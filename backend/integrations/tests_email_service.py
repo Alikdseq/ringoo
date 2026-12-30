@@ -98,8 +98,8 @@ class TestSendOrderStatusChange(TestCase):
         msg = mail.outbox[0]
         self.assertEqual(msg.to, ["maria@example.com"])
         self.assertIn("ORD-20260208-xyz001", msg.subject)
-        self.assertIn("Новый", msg.body)
-        self.assertIn("Подтверждён", msg.body)
+        self.assertIn("Новый заказ", msg.body)
+        self.assertIn("В обработке", msg.body)
 
     def test_returns_false_when_no_recipient(self):
         order = Order.objects.create(

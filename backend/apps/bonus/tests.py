@@ -238,13 +238,15 @@ class TestBonusAPI(TestCase):
 
     @classmethod
     def setUpClass(cls):
-        super().setUpClass()
+        # Skip до super(): иначе Django откроет class-level atomic и tearDownClass
+        # не выполнится, ломая последующие TransactionTestCase на SQLite.
         try:
             reverse("api_v1:bonus:account")
         except NoReverseMatch as exc:
             raise unittest.SkipTest(
                 "Bonus API URLs disabled (SEC-008); enable routes before re-enabling these tests"
             ) from exc
+        super().setUpClass()
 
     def setUp(self):
         self.client = APIClient()

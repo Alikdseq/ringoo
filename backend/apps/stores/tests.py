@@ -429,8 +429,9 @@ class TestMigration0010WorkingHoursReversible(TransactionTestCase):
             str(d.pk): dict(d.working_hours),
         }
 
-        with connection.schema_editor() as schema_editor:
-            forwards(apps, schema_editor)
+        with connection.constraint_checks_disabled():
+            with connection.schema_editor() as schema_editor:
+                forwards(apps, schema_editor)
 
         for store in (a, b, c, d):
             store.refresh_from_db()
@@ -440,8 +441,9 @@ class TestMigration0010WorkingHoursReversible(TransactionTestCase):
             cursor.execute(f"SELECT COUNT(*) FROM {BACKUP_TABLE}")
             self.assertEqual(cursor.fetchone()[0], 4)
 
-        with connection.schema_editor() as schema_editor:
-            backwards(apps, schema_editor)
+        with connection.constraint_checks_disabled():
+            with connection.schema_editor() as schema_editor:
+                backwards(apps, schema_editor)
 
         for store in (a, b, c, d):
             store.refresh_from_db()

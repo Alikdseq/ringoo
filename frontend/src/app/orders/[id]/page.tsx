@@ -168,7 +168,14 @@ function OrderDetail({
           <div className="space-y-1 text-sm text-zinc-600 dark:text-zinc-300">
             <p>Способ оплаты: {paymentTypeLabel(order.payment_type)}</p>
             {order.payment_status && (
-              <p>Статус оплаты: {paymentStatusLabel(order.payment_status)}</p>
+              <p>
+                Статус оплаты:{' '}
+                {paymentStatusLabel(order.payment_status, {
+                  paymentType: order.payment_type,
+                  orderStatus: order.status,
+                  closureResult: order.closure_result,
+                })}
+              </p>
             )}
             {showPay && (
               <div className="pt-3">

@@ -336,6 +336,8 @@ class PostgresYooKassaConcurrencyTests(TransactionTestCase):
         }
         mock = MagicMock()
         mock.get_payment.return_value = payload
+        mock.list_receipts.return_value = {"items": []}
+        mock.get_receipt.return_value = {}
         oid, pid = order.pk, payment.pk
 
         def do_expire():
@@ -349,6 +351,9 @@ class PostgresYooKassaConcurrencyTests(TransactionTestCase):
 
                 with patch(
                     "apps.payments.yookassa_service.YooKassaClient",
+                    return_value=mock,
+                ), patch(
+                    "apps.payments.settlement.YooKassaClient",
                     return_value=mock,
                 ):
                     expire_unpaid_online_orders()

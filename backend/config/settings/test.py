@@ -69,6 +69,14 @@ YOOKASSA_ENABLED = False
 YOOKASSA_TEST_MODE = True
 YOOKASSA_SHOP_ID = ""
 YOOKASSA_SECRET_KEY = ""
+# Фикстуры только для тестов. Production эти значения не подставляет.
+YOOKASSA_RECEIPTS_ENABLED = True
+YOOKASSA_RECEIPT_VAT_CODE = "1"
+YOOKASSA_RECEIPT_PAYMENT_MODE = "full_prepayment"
+YOOKASSA_RECEIPT_SETTLEMENT_VAT_CODE = "1"
+YOOKASSA_RECEIPT_PAYMENT_SUBJECT = "commodity"
+YOOKASSA_RECEIPT_MEASURE = "piece"
+YOOKASSA_RECEIPT_TAX_SYSTEM_CODE = ""
 
 
 # CORS (allow all for tests)
@@ -102,6 +110,23 @@ REST_FRAMEWORK = _REST_FW
 
 # FUNC-007: по умолчанию выкл.; тесты бонусного начисления включают явно.
 BONUS_ENABLED = False
+
+# Тесты не должны ходить в API ЮKassa. Моки по-прежнему могут подменять urlopen.
+def _install_yookassa_test_network_guard() -> None:
+    import urllib.request
+
+    original = urllib.request.urlopen
+
+    def _guarded_urlopen(url, *args, **kwargs):
+        target = getattr(url, "full_url", None) or str(url)
+        if "api.yookassa.ru" in target:
+            raise RuntimeError(f"Blocked external YooKassa HTTP in tests: {target}")
+        return original(url, *args, **kwargs)
+
+    urllib.request.urlopen = _guarded_urlopen
+
+
+_install_yookassa_test_network_guard()
 
 # django-axes: без миграций axes в быстрых тестах (MIGRATION_MODULES отключены)
 AXES_ENABLED = False

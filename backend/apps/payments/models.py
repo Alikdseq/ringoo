@@ -140,6 +140,22 @@ class Payment(models.Model):
     last_status_checked_at = models.DateTimeField(blank=True, null=True)
     register_response = models.JSONField(default=dict, blank=True)
     last_status_response = models.JSONField(default=dict, blank=True)
+    # Снимок чека, ушедшего в ЮKassa. Повтор с тем же Idempotence-Key должен слать тот же состав.
+    receipt_snapshot = models.JSONField(default=dict, blank=True)
+    receipt_registration = models.CharField(
+        max_length=16,
+        blank=True,
+        default="",
+        verbose_name="Статус регистрации чека",
+        help_text="receipt_registration из API ЮKassa: pending, succeeded или canceled",
+    )
+    yookassa_receipt_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_index=True,
+        verbose_name="ID первого чека ЮKassa",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -199,3 +215,86 @@ class PaymentRefund(models.Model):
         verbose_name = "Строка возврата"
         verbose_name_plural = "Строки возврата"
         ordering = ["created_at"]
+
+
+class SettlementReceipt(models.Model):
+    """
+    Второй фискальный чек: полный расчёт с зачётом предоплаты.
+    Создаётся после closed+completed. Деньги повторно не списываются.
+    """
+
+    STATUS_PENDING = "pending"
+    STATUS_SENDING = "sending"
+    STATUS_SUCCEEDED = "succeeded"
+    STATUS_CANCELED = "canceled"
+    STATUS_FAILED = "failed"
+    STATUS_AMBIGUOUS = "ambiguous"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Ожидает отправки"),
+        (STATUS_SENDING, "Отправляется"),
+        (STATUS_SUCCEEDED, "Зарегистрирован"),
+        (STATUS_CANCELED, "Регистрация отменена ЮKassa"),
+        (STATUS_FAILED, "Постоянная ошибка"),
+        (STATUS_AMBIGUOUS, "Результат неоднозначен"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.OneToOneField(
+        "orders.Order",
+        on_delete=models.PROTECT,
+        related_name="settlement_receipt",
+        verbose_name="Заказ",
+    )
+    payment = models.OneToOneField(
+        Payment,
+        on_delete=models.PROTECT,
+        related_name="settlement_receipt",
+        verbose_name="Исходный платёж",
+    )
+    yookassa_payment_id = models.CharField(max_length=64, db_index=True, verbose_name="payment_id ЮKassa")
+    onec_event_id = models.CharField(max_length=128, blank=True, default="", verbose_name="event_id 1С")
+    yookassa_receipt_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name="ID второго чека",
+    )
+    receipt_snapshot = models.JSONField(default=dict, blank=True, verbose_name="Снимок второго чека")
+    amount = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Сумма зачёта")
+    currency = models.CharField(max_length=3, default="RUB")
+    idempotence_key = models.CharField(max_length=64, unique=True, verbose_name="Idempotence-Key")
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+        db_index=True,
+    )
+    external_status = models.CharField(max_length=16, blank=True, default="", verbose_name="Статус ЮKassa")
+    attempts = models.PositiveIntegerField(default=0)
+    sent_at = models.DateTimeField(blank=True, null=True)
+    registered_at = models.DateTimeField(blank=True, null=True)
+    next_attempt_at = models.DateTimeField(blank=True, null=True)
+    last_error = models.CharField(max_length=512, blank=True, default="")
+    error_code = models.CharField(max_length=64, blank=True, default="")
+    ambiguous = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "payments_settlement_receipt"
+        verbose_name = "Чек зачёта предоплаты"
+        verbose_name_plural = "Чеки зачёта предоплаты"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "next_attempt_at"], name="payments_se_status_9a1c2d_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["yookassa_receipt_id"],
+                condition=~models.Q(yookassa_receipt_id=""),
+                name="payments_settlement_receipt_yk_id_uniq",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.order_id} [{self.status}]"

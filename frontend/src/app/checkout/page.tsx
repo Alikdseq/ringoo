@@ -253,8 +253,7 @@ export default function CheckoutPage() {
         }
         return { order, redirectUrl };
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : getFriendlyErrorMessage(err);
+        const message = getFriendlyErrorMessage(err);
         const wrapped: CheckoutMutationError = Object.assign(new Error(message), {
           orderId: order.id,
         });
@@ -439,6 +438,9 @@ export default function CheckoutPage() {
     const errors: PaymentErrors = {};
     if (!payment.paymentType) {
       errors.paymentType = 'Выберите способ оплаты';
+    }
+    if (payment.paymentType === 'online' && !delivery.email.trim()) {
+      errors.paymentType = 'Для онлайн-оплаты укажите email: на него придёт чек';
     }
     setPaymentErrors(errors);
     return Object.keys(errors).length === 0;
@@ -780,7 +782,7 @@ export default function CheckoutPage() {
                   </div>
                   <div className="flex-1">
                     <label className="mb-1 block text-sm text-zinc-600 dark:text-zinc-400">
-                      Email (необязательно)
+                      Email (необязательно, для онлайн-оплаты нужен для чека)
                     </label>
                     <Input
                       value={delivery.email}

@@ -355,6 +355,14 @@ def process_inbound_order_event(data: dict[str, Any]) -> dict[str, Any]:
             )
         order_number = existing.order_number
         order = existing.order
+        if (
+            order
+            and order.status == Order.STATUS_CLOSED
+            and order.closure_result == Order.CLOSURE_COMPLETED
+        ):
+            from apps.payments.settlement import ensure_settlement_receipt_operation
+
+            ensure_settlement_receipt_operation(order, onec_event_id=event_id)
         return {
             "success": True,
             "order_number": order_number,
@@ -464,6 +472,12 @@ def process_inbound_order_event(data: dict[str, Any]) -> dict[str, Any]:
             "occurred_at": occurred_at or timezone.now(),
         },
     )
+
+    if order.status == Order.STATUS_CLOSED and order.closure_result == Order.CLOSURE_COMPLETED:
+        from apps.payments.settlement import ensure_settlement_receipt_operation
+
+        # Операция уже могла быть создана переходом статуса. Здесь фиксируем event_id.
+        ensure_settlement_receipt_operation(order, onec_event_id=event_id)
 
     return {
         "success": True,

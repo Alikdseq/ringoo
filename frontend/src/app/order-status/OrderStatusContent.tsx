@@ -429,7 +429,7 @@ function OrderStatusInner() {
                       id="order-number"
                       value={orderNumber}
                       onChange={e => setOrderNumber(e.target.value)}
-                      placeholder="Например, ORD-20260329-a1a5cc"
+                      placeholder="Например, 20261229-000123"
                       autoComplete="off"
                       className="min-w-0 flex-1"
                     />

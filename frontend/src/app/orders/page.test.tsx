@@ -75,7 +75,7 @@ describe('OrdersPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/заказ r-1001/i)).toBeInTheDocument();
     });
-    // status "new" may be shown as localized label
-    expect(screen.getByText(/новый|new/i)).toBeInTheDocument();
+    // status "new" is shown with the storefront label from ORDER_STATUS_LABELS
+    expect(screen.getByText('Заказ принят')).toBeInTheDocument();
   });
 });

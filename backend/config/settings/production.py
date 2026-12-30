@@ -288,6 +288,17 @@ if YOOKASSA_ENABLED:
         _logging.getLogger(__name__).warning(
             "Both YOOKASSA_ENABLED and SBER_ECOM_ENABLED are true; runtime uses YooKassa only."
         )
+    # Сайт не останавливаем: касса должна работать. Онлайн-оплата без кодов чека отклоняется.
+    if YOOKASSA_RECEIPTS_ENABLED and (
+        not YOOKASSA_RECEIPT_VAT_CODE
+        or not YOOKASSA_RECEIPT_SETTLEMENT_VAT_CODE
+        or not YOOKASSA_RECEIPT_PAYMENT_SUBJECT
+    ):
+        import logging as _logging
+
+        _logging.getLogger(__name__).warning(
+            "YooKassa receipts enabled but VAT codes or payment subject are empty; online payment or settlement receipt will be rejected."
+        )
 
 # Security Settings
 SECURE_SSL_REDIRECT = (

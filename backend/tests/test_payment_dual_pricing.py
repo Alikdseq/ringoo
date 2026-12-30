@@ -113,6 +113,7 @@ class DualPricingOrderCreateTests(TestCase):
         return {
             "full_name": "Тест",
             "phone": "79001112233",
+            "email": "buyer@example.com",
             "delivery_type": Order.DELIVERY_PICKUP,
             "store": str(self.store.id),
             "payment_type": payment_type,

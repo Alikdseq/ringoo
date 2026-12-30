@@ -86,7 +86,8 @@ class TestContentSerializers(TestCase):
         data = ReviewSerializer(review).data
         self.assertEqual(data["rating"], 5)
         self.assertEqual(data["comment"], "Отлично")
-        self.assertTrue(data["is_approved"])
+        self.assertNotIn("is_approved", data)
+        self.assertNotIn("email", data)
 
 
 @override_settings(DEBUG_TOOLBAR_CONFIG={"SHOW_TOOLBAR_CALLBACK": lambda request: False})
@@ -221,8 +222,7 @@ class TestContentAPI(TestCase):
             "comment": "Супер товар",
         }
         response = self.client.post(url, payload, format="json")
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Review.objects.filter(product=product).count(), 1)
-        review = Review.objects.get(product=product)
-        self.assertEqual(review.email, "guest@test.com")
-        self.assertFalse(review.is_approved)
+        # SEC-002: публичный ReviewViewSet только list/retrieve.
+        # Создание оценки — POST /api/v1/orders/product-rate/ из завершённого заказа.
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(Review.objects.filter(product=product).count(), 0)

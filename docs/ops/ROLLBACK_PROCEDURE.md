@@ -39,6 +39,15 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 
 Документируйте RPO/RTO владельцу (`docs/ops/BACKUP_AND_RESTORE.md`).
 
+## C. Релиз с миграциями чеков и номера заказа
+
+Если уже применены `payments.0006`, `payments.0007` или `orders.0017`, откат только образами недостаточен, когда старый код не знает новые таблицы и поля.
+
+1. Не выполнять reverse migrate на production.
+2. Сохранить текущие логи Celery по `reconcile_settlement_receipts` и незавершённые `SettlementReceipt`.
+3. Решение владельца: hotfix вперёд или restore drill на изолированной БД.
+4. Подробный порядок для `/opt/ringo`: `docs/deployment/OPT_RINGO_RELEASE_CHECKLIST.md`.
+
 ## Запрещено
 
 - `docker compose down -v`

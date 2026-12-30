@@ -158,8 +158,9 @@ class OneCCatalogImportPlan(models.Model):
         db_table = "products_onec_catalog_import_plan"
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["status", "expires_at"]),
-            models.Index(fields=["-created_at"]),
+            # Имена совпадают с 0010_onec_catalog_import_plan — не переименовывать «тихо».
+            models.Index(fields=["status", "expires_at"], name="products_on_status_exp_idx"),
+            models.Index(fields=["-created_at"], name="products_on_created_desc_idx"),
         ]
         verbose_name = "Сохранённый план импорта 1С"
         verbose_name_plural = "Сохранённые планы импорта 1С"

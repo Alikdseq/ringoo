@@ -98,6 +98,7 @@ class PaymentForgerySecurityTests(TestCase):
                 data={
                     "full_name": "X",
                     "phone": "79001112233",
+                    "email": "buyer@example.com",
                     "delivery_type": Order.DELIVERY_PICKUP,
                     "store": str(store.id),
                     "payment_type": Order.PAYMENT_ONLINE,

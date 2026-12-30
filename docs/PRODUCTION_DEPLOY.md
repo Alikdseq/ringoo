@@ -7,6 +7,7 @@
 
 - `docs/PRODUCTION_DEPLOYMENT_CHECKLIST.md` — пошаговый VPS checklist
 - `docs/FINAL_DEPLOYMENT_CHECKLIST.md` — soft launch без live pay/1С (`ringoo15.store`)
+- `docs/deployment/OPT_RINGO_RELEASE_CHECKLIST.md` — релиз Next/npm/фискализации для `/opt/ringo`
 - `docs/ops/ROLLBACK_PROCEDURE.md`
 - `docs/ops/BACKUP_AND_RESTORE.md`
 - `docs/ops/VPS_FIREWALL_AND_TLS.md`

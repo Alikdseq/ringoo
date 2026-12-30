@@ -43,6 +43,8 @@ class OrderAdmin(admin.ModelAdmin):
         "onec_sync_status",
         "delivery_type",
         "payment_type",
+        "payment_status",
+        "settlement_receipt_status",
         "created_at",
     )
     list_filter = (
@@ -88,6 +90,16 @@ class OrderAdmin(admin.ModelAdmin):
     )
     inlines = [OrderItemInline]
     actions = ["action_set_status_confirmed", "action_export_csv"]
+
+    @admin.display(description="Второй чек")
+    def settlement_receipt_status(self, obj: Order) -> str:
+        receipt = getattr(obj, "settlement_receipt", None)
+        if receipt is None:
+            if obj.status == Order.STATUS_CLOSED and obj.closure_result == Order.CLOSURE_COMPLETED:
+                if obj.payment_type == Order.PAYMENT_ONLINE and obj.payment_status == Order.PAYMENT_STATUS_PAID:
+                    return "нет"
+            return "—"
+        return receipt.status
 
     def save_model(self, request, obj, form, change):
         from django.contrib import messages

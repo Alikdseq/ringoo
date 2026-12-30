@@ -156,6 +156,7 @@ class OrderPayView(APIView):
                 "not_online",
                 "payment_blocked",
                 "payment_session_active",
+                "receipt_snapshot_mismatch",
             ):
                 http = status.HTTP_409_CONFLICT
             elif exc.code == "payment_status_unknown":
@@ -171,8 +172,14 @@ class OrderPayView(APIView):
                 "yookassa_test_key_required",
                 "yookassa_live_key_required",
                 "payments_disabled",
+                "receipt_tax_settings_missing",
+                "receipt_tax_settings_invalid",
+                "receipt_mark_code_required",
+                "receipt_disabled",
             ):
                 http = status.HTTP_503_SERVICE_UNAVAILABLE
+            elif str(exc.code or "").startswith("receipt_"):
+                http = status.HTTP_400_BAD_REQUEST
             return Response(
                 {"code": exc.code, "detail": exc.message},
                 status=http,

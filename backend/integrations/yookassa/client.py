@@ -184,6 +184,7 @@ class YooKassaClient:
         idempotence_key: str,
         currency: str = "RUB",
         capture: bool = True,
+        receipt: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         value = _format_amount(amount)
         body = {
@@ -193,6 +194,8 @@ class YooKassaClient:
             "description": (description or "")[:128],
             "metadata": metadata or {},
         }
+        if receipt is not None:
+            body["receipt"] = receipt
         return self._request(
             "POST",
             "/payments",
@@ -205,6 +208,28 @@ class YooKassaClient:
         if not pid:
             raise YooKassaError("Пустой payment_id", code="yookassa_bad_id")
         return self._request("GET", f"/payments/{pid}")
+
+    def create_receipt(self, *, body: dict[str, Any], idempotence_key: str) -> dict[str, Any]:
+        """POST /receipts — чек зачёта предоплаты. Не создаёт платёж и не списывает деньги."""
+        key = str(idempotence_key or "").strip()
+        if not key:
+            raise YooKassaError("Пустой Idempotence-Key", code="yookassa_bad_idempotence_key")
+        return self._request("POST", "/receipts", body=body, idempotence_key=key)
+
+    def get_receipt(self, receipt_id: str) -> dict[str, Any]:
+        rid = str(receipt_id or "").strip()
+        if not rid:
+            raise YooKassaError("Пустой receipt_id", code="yookassa_bad_receipt_id")
+        return self._request("GET", f"/receipts/{rid}")
+
+    def list_receipts(self, *, payment_id: str) -> dict[str, Any]:
+        """GET /receipts?payment_id= — сверка после потерянного ответа."""
+        pid = str(payment_id or "").strip()
+        if not pid:
+            raise YooKassaError("Пустой payment_id", code="yookassa_bad_id")
+        from urllib.parse import quote
+
+        return self._request("GET", f"/receipts?payment_id={quote(pid, safe='')}&limit=50")
 
     def get_refund(self, refund_id: str) -> dict[str, Any]:
         """GET /refunds/{id} — источник истины для refund.succeeded (INT-004)."""

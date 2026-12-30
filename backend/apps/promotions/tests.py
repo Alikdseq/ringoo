@@ -132,7 +132,10 @@ class TestApplyPromoCode(TestCase):
         self.assertIsNone(result)
 
 
-@override_settings(DEBUG_TOOLBAR_CONFIG={"SHOW_TOOLBAR_CALLBACK": lambda request: False})
+@override_settings(
+    DEBUG_TOOLBAR_CONFIG={"SHOW_TOOLBAR_CALLBACK": lambda request: False},
+    PROMOCODES_ENABLED=True,
+)
 class TestPromoCodeValidateAPI(TestCase):
     """Тесты API валидации промокода (задача 2.3.4)."""
 
@@ -176,3 +179,16 @@ class TestPromoCodeValidateAPI(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         response = self.client.post(url, {"order_amount": "100"}, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+@override_settings(
+    DEBUG_TOOLBAR_CONFIG={"SHOW_TOOLBAR_CALLBACK": lambda request: False},
+    PROMOCODES_ENABLED=False,
+)
+class TestPromoCodeValidateDisabledAPI(TestCase):
+    def test_validate_disabled_403(self):
+        client = APIClient()
+        url = reverse("api_v1:promocodes:validate")
+        response = client.post(url, {"code": "API10", "order_amount": "1000"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.json().get("code"), "promocodes_temporarily_disabled")

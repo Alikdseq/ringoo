@@ -164,8 +164,10 @@ class YooKassaClientTests(TestCase):
                 description="Заказ X",
                 metadata={"order_id": "o1"},
                 idempotence_key="idem-123",
+                receipt={"customer": {"email": "buyer@example.com"}, "items": []},
             )
         self.assertEqual(captured["method"], "POST")
+        self.assertEqual(captured["body"]["receipt"]["customer"]["email"], "buyer@example.com")
         self.assertIn("/payments", captured["url"])
         self.assertTrue(str(captured["auth"]).startswith("Basic "))
         self.assertEqual(captured["idem"], "idem-123")
